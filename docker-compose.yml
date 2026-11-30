@@ -37,9 +37,9 @@ services:
     command: ["bin/rails", "server", "-b", "0.0.0.0", "-p", "3000", "-P", "/tmp/portal-server.pid"]
 
   db:
-    image: postgres:16
+    image: postgres:18
     volumes:
-      - harbor_postgres_data:/var/lib/postgresql/data
+      - harbor_postgres18_data:/var/lib/postgresql
     environment:
       - POSTGRES_PASSWORD=secureorpheus123
       - POSTGRES_USER=postgres
@@ -53,6 +53,6 @@ services:
       - "5432:5432"
 
 volumes:
-  harbor_postgres_data:
+  harbor_postgres18_data:
   bundle_cache:
   node_modules:
