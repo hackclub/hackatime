@@ -16,7 +16,7 @@
     },
     {
       q: "Can I self-host this?",
-      a: "Yep! The entire codebase is open source on GitHub. Spin up your own instance for complete data sovereignty.",
+      a: 'Yep! The entire codebase is <a href="https://github.com/hackclub/hackatime" target="_blank" rel="noopener noreferrer" class="underline hover:text-surface-content transition-colors">open source on GitHub</a>. Spin up your own instance for complete data sovereignty.',
     },
   ];
 </script>
@@ -31,7 +31,7 @@
     {#each faqs as { q, a }}
       <div>
         <h4 class="text-lg font-semibold text-surface-content mb-2">{q}</h4>
-        <p class="text-secondary text-base leading-relaxed">{a}</p>
+        <p class="text-secondary text-base leading-relaxed">{@html a}</p>
       </div>
     {/each}
   </div>
