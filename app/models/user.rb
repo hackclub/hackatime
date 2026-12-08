@@ -252,13 +252,15 @@ class User < ApplicationRecord
 
   def poisoned? = active_poison.present?
 
-  def apply_poison!(cutoff, reason: nil, by: nil)
+  def apply_poison!(cutoff, start: nil, reason: nil, by: nil)
     ends_at = HeartbeatExclusion.poison_cutoff(cutoff, timezone:)
+    starts_at = HeartbeatExclusion.poison_start(start, timezone:) if start.present?
+    raise ArgumentError, "start must be before the cutoff" if starts_at && starts_at >= ends_at
 
     poison = transaction do
       lock!
       active_poison&.revoke!(by:)
-      heartbeat_exclusions.create!(kind: :poison, ends_at:, reason: reason.presence, created_by: by)
+      heartbeat_exclusions.create!(kind: :poison, starts_at:, ends_at:, reason: reason.presence, created_by: by)
     end
     reset_active_poison
     refresh_heartbeat_derived_data!
