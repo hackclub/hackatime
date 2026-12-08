@@ -93,6 +93,15 @@ class Api::Admin::V1::PoisonsControllerTest < ActionDispatch::IntegrationTest
     assert_not @user.reload.poisoned?
   end
 
+  test "rejects a blank start_date instead of poisoning everything before end_date" do
+    post "/api/admin/v1/poison/#{@user.id}", params: { start_date: "", end_date: "2026-03-01" },
+      headers: auth_headers, as: :json
+
+    assert_response :unprocessable_entity
+    assert_equal "start_date is invalid", response.parsed_body["error"]
+    assert_not @user.reload.poisoned?
+  end
+
   test "rejects a start_date after the end_date" do
     post "/api/admin/v1/poison/#{@user.id}", params: { start_date: "2026-03-02", end_date: "2026-03-01" },
       headers: auth_headers, as: :json

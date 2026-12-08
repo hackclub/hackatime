@@ -11,8 +11,11 @@ module Api
 
         def create
           start = poison_params[:start_date]
-          if start.present? && (poison_params[:end_date].blank? || poison_params[:date].present?)
-            return render_error("start_date must be sent with end_date, not date")
+          if poison_params.key?(:start_date)
+            if poison_params[:end_date].blank? || poison_params[:date].present?
+              return render_error("start_date must be sent with end_date, not date")
+            end
+            return render_error("start_date is invalid") if start.blank?
           end
 
           cutoff = cutoff_date
