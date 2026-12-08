@@ -16,6 +16,8 @@ RSpec.describe 'Api::Admin::V1::Poisons', type: :request, openapi_spec: 'admin/s
     properties: {
       user_id: { type: :integer, example: 42 },
       poisoned: { type: :boolean, example: true },
+      poisoned_from: { type: :string, format: 'date-time', nullable: true, example: nil,
+        description: 'Start of the poisoned range, or null when everything before poisoned_until is poisoned' },
       poisoned_until: { type: :string, format: 'date-time', nullable: true, example: '2026-06-16T00:00:00Z' },
       poisoned_at: { type: :string, format: 'date-time', nullable: true, example: '2026-06-15T18:04:00Z' },
       poison_reason: { type: :string, nullable: true, example: 'Fraud!' },
@@ -69,7 +71,9 @@ RSpec.describe 'Api::Admin::V1::Poisons', type: :request, openapi_spec: 'admin/s
 
       parameter name: :payload, in: :body, schema: {
         type: :object,
-        description: 'Supply the cutoff as `date` or its alias `end_date`. Exactly one is required.',
+        description: 'Send `date` (or its alias `end_date`) to poison everything up to and including that day. ' \
+                     'To poison only some days, send `start_date` with `end_date` instead; `start_date` cannot be ' \
+                     'combined with `date`.',
         properties: {
           date: {
             type: :string,
@@ -78,7 +82,13 @@ RSpec.describe 'Api::Admin::V1::Poisons', type: :request, openapi_spec: 'admin/s
                          "the whole day in the user's timezone; an ISO 8601 timestamp is " \
                          'treated as an absolute instant. Must not be in the future.'
           },
-          end_date: { type: :string, example: '2026-06-15', description: 'Alias for `date`' },
+          end_date: { type: :string, example: '2026-06-15', description: 'Alias for `date`. Required with `start_date`.' },
+          start_date: {
+            type: :string,
+            example: '2026-06-10',
+            description: 'Inclusive first day to poison, in the same formats as `date`. Must be sent with ' \
+                         '`end_date` and not after it.'
+          },
           reason: { type: :string, nullable: true, example: 'Fraud!' }
         },
         anyOf: [
@@ -97,6 +107,7 @@ RSpec.describe 'Api::Admin::V1::Poisons', type: :request, openapi_spec: 'admin/s
           properties: {
             success: { type: :boolean, example: true },
             user_id: { type: :integer, example: 42 },
+            poisoned_from: { type: :string, format: 'date-time', nullable: true, example: nil },
             poisoned_until: { type: :string, format: 'date-time', example: '2026-06-16T00:00:00Z' },
             poisoned_at: { type: :string, format: 'date-time', example: '2026-06-15T18:04:00Z' },
             poison_reason: { type: :string, nullable: true, example: 'Fraud!' },
@@ -106,7 +117,16 @@ RSpec.describe 'Api::Admin::V1::Poisons', type: :request, openapi_spec: 'admin/s
         run_test!
       end
 
-      response(422, 'invalid date - Returned when the date is missing, unparseable, or in the future.') do
+      response(201, 'created for a range of days') do
+        let(:Authorization) { "Bearer dev-admin-api-key-12345" }
+        let(:target) { create(:user, username: 'rswag_poison_range', timezone: 'UTC') }
+        let(:hackatime_id) { target.id.to_s }
+        let(:payload) { { start_date: (Date.current - 30).to_s, end_date: (Date.current - 28).to_s, reason: 'Fraud!' } }
+
+        run_test!
+      end
+
+      response(422, 'invalid date - Returned when a date is missing, unparseable or in the future, or the range is invalid.') do
         let(:Authorization) { "Bearer dev-admin-api-key-12345" }
         let(:target) { create(:user, username: 'rswag_poison_future', timezone: 'UTC') }
         let(:hackatime_id) { target.id.to_s }

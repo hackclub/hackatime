@@ -10,17 +10,23 @@ module Api
         before_action :set_user
 
         def create
+          start = poison_params[:start_date]
+          if start.present? && (poison_params[:end_date].blank? || poison_params[:date].present?)
+            return render_error("start_date must be sent with end_date, not date")
+          end
+
           cutoff = cutoff_date
           return render_error("date is required") if cutoff.blank?
 
-          poison = @user.apply_poison!(cutoff, reason: poison_params[:reason], by: current_user)
+          poison = @user.apply_poison!(cutoff, start:, reason: poison_params[:reason], by: current_user)
 
           render json: { success: true, user_id: @user.id, **poison_json(poison) }, status: :created
         rescue ArgumentError => e
-          if e.message.include?("future")
-            render_error("date cannot be in the future")
+          if e.message.include?("before")
+            render_error("start_date must be before end_date")
           else
-            render_error("date is invalid")
+            field = e.message.start_with?("start") ? "start_date" : "date"
+            render_error(e.message.include?("future") ? "#{field} cannot be in the future" : "#{field} is invalid")
           end
         end
 
@@ -49,7 +55,7 @@ module Api
           render_not_found_json("User not found") unless @user
         end
 
-        def poison_params = params.permit(:date, :end_date, :reason)
+        def poison_params = params.permit(:date, :start_date, :end_date, :reason)
 
         def cutoff_date
           permitted = poison_params
@@ -63,6 +69,7 @@ module Api
 
         def poison_json(poison)
           {
+            poisoned_from: poison&.starts_at&.iso8601,
             poisoned_until: poison&.ends_at&.iso8601,
             poisoned_at: poison&.created_at&.iso8601,
             poison_reason: poison&.reason,
