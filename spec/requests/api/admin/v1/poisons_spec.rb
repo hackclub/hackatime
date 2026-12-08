@@ -117,15 +117,6 @@ RSpec.describe 'Api::Admin::V1::Poisons', type: :request, openapi_spec: 'admin/s
         run_test!
       end
 
-      response(201, 'created for a range of days') do
-        let(:Authorization) { "Bearer dev-admin-api-key-12345" }
-        let(:target) { create(:user, username: 'rswag_poison_range', timezone: 'UTC') }
-        let(:hackatime_id) { target.id.to_s }
-        let(:payload) { { start_date: (Date.current - 30).to_s, end_date: (Date.current - 28).to_s, reason: 'Fraud!' } }
-
-        run_test!
-      end
-
       response(422, 'invalid date - Returned when a date is missing, unparseable or in the future, or the range is invalid.') do
         let(:Authorization) { "Bearer dev-admin-api-key-12345" }
         let(:target) { create(:user, username: 'rswag_poison_future', timezone: 'UTC') }

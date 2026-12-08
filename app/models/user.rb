@@ -252,7 +252,6 @@ class User < ApplicationRecord
 
   def poisoned? = active_poison.present?
 
-  # Hides heartbeats before the cutoff, or only those from start onwards when given.
   def apply_poison!(cutoff, start: nil, reason: nil, by: nil)
     ends_at = HeartbeatExclusion.poison_cutoff(cutoff, timezone:)
     starts_at = HeartbeatExclusion.poison_start(start, timezone:) if start.present?

@@ -3791,7 +3791,7 @@ paths:
       parameters: []
       responses:
         '201':
-          description: created for a range of days
+          description: created
           content:
             application/json:
               schema:
