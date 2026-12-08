@@ -82,35 +82,40 @@ class HeartbeatExclusion < ApplicationRecord
 
   def self.visibility_predicate = VisibilityPredicate.new(Arel.sql(VISIBLE_SQL))
 
-  # Resolves an admin-supplied poison cutoff to an instant.
+  # Resolves admin-supplied poison bounds to instants.
   #
   # A bare date (YYYY-MM-DD or Date) covers that whole day in the user's time
-  # zone, so the cutoff is the start of the next local day. Other strings are
-  # parsed in the user's zone unless they carry an offset.
-  def self.poison_cutoff(raw, timezone:)
-    raise ArgumentError, "cutoff is required" if raw.blank?
+  # zone: the start is the beginning of that local day and the cutoff is the
+  # beginning of the next one. Other strings are parsed in the user's zone
+  # unless they carry an offset.
+  def self.poison_cutoff(raw, timezone:) = poison_bound(raw, timezone:, name: "cutoff", day_offset: 1)
+  def self.poison_start(raw, timezone:) = poison_bound(raw, timezone:, name: "start", day_offset: 0)
+
+  def self.poison_bound(raw, timezone:, name:, day_offset:)
+    raise ArgumentError, "#{name} is required" if raw.blank?
 
     Time.use_zone(timezone.presence || "UTC") do
-      if (date = date_only(raw))
-        raise ArgumentError, "cutoff cannot be in the future" if date > Date.current
-        date.in_time_zone.beginning_of_day + 1.day
+      if (date = date_only(raw, name:))
+        raise ArgumentError, "#{name} cannot be in the future" if date > Date.current
+        date.in_time_zone.beginning_of_day + day_offset.days
       else
         instant = parse_instant(raw)
-        raise ArgumentError, "cutoff is invalid" if instant.nil?
-        raise ArgumentError, "cutoff cannot be in the future" if instant > Time.current
+        raise ArgumentError, "#{name} is invalid" if instant.nil?
+        raise ArgumentError, "#{name} cannot be in the future" if instant > Time.current
         instant
       end
     end
   end
+  private_class_method :poison_bound
 
-  def self.date_only(raw)
+  def self.date_only(raw, name:)
     case raw
     when DateTime then nil
     when Date then raw
     when String then Date.iso8601(raw.strip) if raw.strip.match?(DATE_ONLY)
     end
   rescue Date::Error
-    raise ArgumentError, "cutoff is invalid"
+    raise ArgumentError, "#{name} is invalid"
   end
   private_class_method :date_only
 
