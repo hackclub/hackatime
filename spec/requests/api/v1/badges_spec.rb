@@ -25,6 +25,12 @@ RSpec.describe 'Api::V1::Badges', type: :request do
     create_heartbeat(user, project, base + seconds)
   end
 
+  # One heartbeat a minute, so each project gets a distinct total.
+  def log_minutes(user, project, minutes)
+    base = Time.current.to_i - (minutes * 60) - 60
+    (0..minutes).each { |i| create_heartbeat(user, project, base + (i * 60)) }
+  end
+
   path '/api/v1/badge/{user_id}/{project}' do
     get('Generate a shields.io coding-time badge for a project') do
       tags 'Badges'
@@ -164,5 +170,29 @@ RSpec.describe 'Api::V1::Badges', type: :request do
 
     expect(response).to have_http_status(:temporary_redirect)
     expect(response.headers['Location']).to start_with('https://img.shields.io/badge/')
+  end
+
+  it 'resolves an owner/repo shared by several projects to the project named after the repo' do
+    badge_user = create(:user, slack_uid: "USHARED#{SecureRandom.hex(4)}", timezone: 'UTC', allow_public_stats_lookup: true)
+    repository = create(:repository, owner: 'ash', name: 'Pokemon-Hackpad')
+    # Created first so an unordered lookup would be likely to pick it.
+    create(:project_repo_mapping, user: badge_user, project_name: 'Pokemon Hackpad', repository: repository)
+    create(:project_repo_mapping, user: badge_user, project_name: 'Pokemon-Hackpad', repository: repository)
+    log_minutes(badge_user, 'Pokemon Hackpad', 5)
+    log_minutes(badge_user, 'Pokemon-Hackpad', 1)
+
+    get "/api/v1/badge/#{badge_user.slack_uid}/ash/Pokemon-Hackpad"
+
+    expect(response.headers['Location']).to include('-1m-')
+  end
+
+  it 'accepts URL-encoded project names containing spaces' do
+    badge_user = create(:user, slack_uid: "USPACE#{SecureRandom.hex(4)}", timezone: 'UTC', allow_public_stats_lookup: true)
+    log_minutes(badge_user, 'Pokemon Hackpad', 5)
+    log_minutes(badge_user, 'Pokemon-Hackpad', 1)
+
+    get "/api/v1/badge/#{badge_user.slack_uid}/Pokemon%20Hackpad"
+
+    expect(response.headers['Location']).to include('-5m-')
   end
 end

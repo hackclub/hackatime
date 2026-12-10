@@ -52,8 +52,11 @@ module Api
 
         if project_param.include?("/")
           owner, name = project_param.split("/", 2)
-          mapping = user.project_repo_mappings.joins(:repository)
-                        .where(repositories: { owner: owner, name: name }).first
+          # Several projects can share one repository; prefer the one named
+          # after the repo, then the oldest, so the result is deterministic.
+          mappings = user.project_repo_mappings.joins(:repository)
+                         .where(repositories: { owner: owner, name: name })
+          mapping = mappings.find_by(project_name: name) || mappings.order(:id).first
           return mapping.project_name if mapping
         end
 

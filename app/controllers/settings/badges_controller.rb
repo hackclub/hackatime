@@ -29,9 +29,20 @@ class Settings::BadgesController < Settings::BaseController
   end
 
   def project_list
-    @project_list ||= @user.project_repo_mappings.includes(:repository).distinct.map do |mapping|
-      { display_name: mapping.project_name,
-        repo_path: mapping.repository&.full_path || mapping.project_name }
+    @project_list ||= begin
+      mappings = @user.project_repo_mappings.includes(:repository).to_a
+      repo_counts = mappings.filter_map(&:repository_id).tally
+
+      mappings.map do |mapping|
+        # owner/repo only identifies a project when no other project shares the repo.
+        repo_path = if mapping.repository && repo_counts[mapping.repository_id] == 1
+          mapping.repository.full_path
+        else
+          mapping.project_name.split("/").map { |segment| ERB::Util.url_encode(segment) }.join("/")
+        end
+
+        { display_name: mapping.project_name, repo_path: repo_path }
+      end
     end
   end
 
