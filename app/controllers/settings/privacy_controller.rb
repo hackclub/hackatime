@@ -25,6 +25,8 @@ class Settings::PrivacyController < Settings::BaseController
   private
 
   def page_props
+    authorized_at = Doorkeeper::AccessToken.active_for(@user).group(:application_id).minimum(:created_at)
+
     { user: {
         allow_public_stats_lookup: @user.allow_public_stats_lookup,
         leaderboard_opt_out: @user.leaderboard_opt_out,
@@ -33,7 +35,7 @@ class Settings::PrivacyController < Settings::BaseController
       rotated_api_key: flash[:rotated_api_key],
       authorized_applications: OauthApplication.authorized_for(@user).map { |application|
         { id: application.id, name: application.name,
-          authorized_at: "#{helpers.time_ago_in_words(application.created_at)} ago" }
+          authorized_at: "#{helpers.time_ago_in_words(authorized_at.fetch(application.id))} ago" }
       },
       deletion_reason_details_max_length: DeletionRequest::MAX_REASON_DETAILS_LENGTH }
   end
