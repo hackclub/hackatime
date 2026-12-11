@@ -34,11 +34,12 @@ class Settings::BadgesController < Settings::BaseController
       repo_counts = mappings.filter_map(&:repository_id).tally
 
       mappings.map do |mapping|
-        # owner/repo only identifies a project when no other project shares the repo.
+        # A repo badge sums every linked project, so it only stands for this
+        # project when no other project shares the repo.
         repo_path = if mapping.repository && repo_counts[mapping.repository_id] == 1
-          mapping.repository.full_path
+          "repo/#{mapping.repository.full_path}"
         else
-          mapping.project_name.split("/").map { |segment| ERB::Util.url_encode(segment) }.join("/")
+          "project/" + mapping.project_name.split("/").map { |segment| ERB::Util.url_encode(segment) }.join("/")
         end
 
         { display_name: mapping.project_name, repo_path: repo_path }

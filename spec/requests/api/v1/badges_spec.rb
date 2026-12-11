@@ -25,8 +25,99 @@ RSpec.describe 'Api::V1::Badges', type: :request do
     create_heartbeat(user, project, base + seconds)
   end
 
+  path '/api/v1/badge/{user_id}/project/{project}' do
+    get('Generate a shields.io coding-time badge for one project') do
+      tags 'Badges'
+      description <<~DESC
+        Redirects (307) to an img.shields.io badge URL showing the coding time a
+        user has logged on one project, matched by its exact name. URL-encode
+        the name, e.g. `Pokemon%20Hackpad`. Accepts the same `label`, `color`,
+        `aliases` and shields.io pass-through query parameters as the legacy
+        endpoint.
+      DESC
+      security []
+
+      parameter name: :user_id, in: :path, type: :string, required: true,
+                description: 'User identifier: Slack UID, username, or numeric internal ID.'
+      parameter name: :project, in: :path, type: :string, required: true,
+                description: 'Exact project name.'
+
+      before do
+        stub_request(:get, /img\.shields\.io/).to_return(status: 200, body: '<svg/>', headers: { 'Content-Type' => 'image/svg+xml' })
+      end
+
+      response(307, 'redirect to the shields.io badge image') do
+        let(:badge_user) { create(:user, slack_uid: "UPROJ#{SecureRandom.hex(4)}", timezone: 'UTC', allow_public_stats_lookup: true) }
+        let(:user_id) { badge_user.slack_uid }
+        let(:project) { 'Pokemon-Hackpad' }
+
+        before { log_time(badge_user, 'Pokemon-Hackpad') }
+
+        run_test!
+      end
+
+      response(404, 'project not found') do
+        let(:badge_user) { create(:user, slack_uid: "UPROJ#{SecureRandom.hex(4)}", timezone: 'UTC', allow_public_stats_lookup: true) }
+        let(:user_id) { badge_user.slack_uid }
+        let(:project) { 'missing' }
+
+        schema '$ref' => '#/components/schemas/Error'
+        run_test!
+      end
+    end
+  end
+
+  path '/api/v1/badge/{user_id}/repo/{owner}/{name}' do
+    get('Generate a shields.io coding-time badge for a repository') do
+      tags 'Badges'
+      description <<~DESC
+        Redirects (307) to an img.shields.io badge URL showing the coding time a
+        user has logged across every project they linked to the repository.
+        Accepts the same `label`, `color`, `aliases` and shields.io pass-through
+        query parameters as the legacy endpoint.
+      DESC
+      security []
+
+      parameter name: :user_id, in: :path, type: :string, required: true,
+                description: 'User identifier: Slack UID, username, or numeric internal ID.'
+      parameter name: :owner, in: :path, type: :string, required: true,
+                description: 'Repository owner, e.g. "hackclub".'
+      parameter name: :name, in: :path, type: :string, required: true,
+                description: 'Repository name, e.g. "hackatime".'
+
+      before do
+        stub_request(:get, /img\.shields\.io/).to_return(status: 200, body: '<svg/>', headers: { 'Content-Type' => 'image/svg+xml' })
+      end
+
+      response(307, 'redirect to the shields.io badge image') do
+        let(:badge_user) { create(:user, slack_uid: "UREPO#{SecureRandom.hex(4)}", timezone: 'UTC', allow_public_stats_lookup: true) }
+        let(:user_id) { badge_user.slack_uid }
+        let(:owner) { 'hackclub' }
+        let(:name) { 'hackatime' }
+
+        before do
+          repository = create(:repository, owner: 'hackclub', name: 'hackatime')
+          create(:project_repo_mapping, user: badge_user, project_name: 'hackatime', repository: repository)
+          log_time(badge_user, 'hackatime')
+        end
+
+        run_test!
+      end
+
+      response(404, 'no project is linked to the repository') do
+        let(:badge_user) { create(:user, slack_uid: "UREPO#{SecureRandom.hex(4)}", timezone: 'UTC', allow_public_stats_lookup: true) }
+        let(:user_id) { badge_user.slack_uid }
+        let(:owner) { 'hackclub' }
+        let(:name) { 'missing' }
+
+        schema '$ref' => '#/components/schemas/Error'
+        run_test!
+      end
+    end
+  end
+
   path '/api/v1/badge/{user_id}/{project}' do
-    get('Generate a shields.io coding-time badge for a project') do
+    get('Generate a shields.io coding-time badge for a project (legacy)') do
       tags 'Badges'
       description <<~DESC
         Redirects (307) to an img.shields.io badge URL showing the total coding
@@ -36,8 +127,10 @@ RSpec.describe 'Api::V1::Badges', type: :request do
         `user_id` is matched, in order, against the user's Slack UID, then
         username, then (only when the value is all digits) the internal numeric
         ID. `project` may be a raw project name (e.g. `hackatime`) or an
-        `owner/repo` pair (e.g. `hackclub/hackatime`) which is resolved to a
-        project name via the user's repo mappings.
+        `owner/repo` pair (e.g. `hackclub/hackatime`). An exact project name
+        wins; otherwise `owner/repo` sums every project linked to that
+        repository. Prefer the `/project/` and `/repo/` endpoints, which are
+        unambiguous.
 
         Any additional query parameters not consumed below (e.g. `style`, `logo`,
         `logoColor`, `labelColor`) are passed straight through to shields.io.

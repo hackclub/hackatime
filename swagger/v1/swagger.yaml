@@ -1533,9 +1533,74 @@ paths:
         '401':
           description: unauthorized — Returned when the OAuth access token is missing
             or invalid.
+  "/api/v1/badge/{user_id}/project/{project}":
+    get:
+      summary: Generate a shields.io coding-time badge for one project
+      tags:
+      - Badges
+      description: |
+        Redirects (307) to an img.shields.io badge URL showing the coding time a
+        user has logged on one project, matched by its exact name. URL-encode
+        the name, e.g. `Pokemon%20Hackpad`. Accepts the same `label`, `color`,
+        `aliases` and shields.io pass-through query parameters as the legacy
+        endpoint.
+      security: []
+      parameters:
+      - name: user_id
+        in: path
+        required: true
+        description: 'User identifier: Slack UID, username, or numeric internal ID.'
+        schema:
+          type: string
+      - name: project
+        in: path
+        required: true
+        description: Exact project name.
+        schema:
+          type: string
+      responses:
+        '307':
+          description: redirect to the shields.io badge image
+        '404':
+          description: project not found
+  "/api/v1/badge/{user_id}/repo/{owner}/{name}":
+    get:
+      summary: Generate a shields.io coding-time badge for a repository
+      tags:
+      - Badges
+      description: |
+        Redirects (307) to an img.shields.io badge URL showing the coding time a
+        user has logged across every project they linked to the repository.
+        Accepts the same `label`, `color`, `aliases` and shields.io pass-through
+        query parameters as the legacy endpoint.
+      security: []
+      parameters:
+      - name: user_id
+        in: path
+        required: true
+        description: 'User identifier: Slack UID, username, or numeric internal ID.'
+        schema:
+          type: string
+      - name: owner
+        in: path
+        required: true
+        description: Repository owner, e.g. "hackclub".
+        schema:
+          type: string
+      - name: name
+        in: path
+        required: true
+        description: Repository name, e.g. "hackatime".
+        schema:
+          type: string
+      responses:
+        '307':
+          description: redirect to the shields.io badge image
+        '404':
+          description: no project is linked to the repository
   "/api/v1/badge/{user_id}/{project}":
     get:
-      summary: Generate a shields.io coding-time badge for a project
+      summary: Generate a shields.io coding-time badge for a project (legacy)
       tags:
       - Badges
       description: |
@@ -1546,8 +1611,10 @@ paths:
         `user_id` is matched, in order, against the user's Slack UID, then
         username, then (only when the value is all digits) the internal numeric
         ID. `project` may be a raw project name (e.g. `hackatime`) or an
-        `owner/repo` pair (e.g. `hackclub/hackatime`) which is resolved to a
-        project name via the user's repo mappings.
+        `owner/repo` pair (e.g. `hackclub/hackatime`). An exact project name
+        wins; otherwise `owner/repo` sums every project linked to that
+        repository. Prefer the `/project/` and `/repo/` endpoints, which are
+        unambiguous.
 
         Any additional query parameters not consumed below (e.g. `style`, `logo`,
         `logoColor`, `labelColor`) are passed straight through to shields.io.
