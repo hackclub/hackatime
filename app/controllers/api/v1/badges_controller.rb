@@ -8,7 +8,8 @@ module Api
       #
       # Generates a shields.io badge showing coding time for one project.
       def project
-        render_badge(heartbeat_project_names(params[:project]))
+        render_badge(heartbeat_project_names(params[:project]).presence ||
+          legacy_project_names("project/#{params[:project]}"))
       end
 
       # GET /api/v1/badge/:user_id/repo/:owner/:name
@@ -16,7 +17,8 @@ module Api
       # Generates a shields.io badge showing coding time summed across every
       # project linked to the repository.
       def repo
-        render_badge(repo_project_names(params[:owner], params[:name]))
+        render_badge(repo_project_names(params[:owner], params[:name]).presence ||
+          legacy_project_names("repo/#{params[:owner]}/#{params[:name]}"))
       end
 
       # GET /api/v1/badge/:user_id/*project
@@ -24,15 +26,19 @@ module Api
       # Legacy route. Project can be a project name ("hackatime") or owner/repo
       # ("hackclub/hackatime"). An exact project name wins over owner/repo.
       def show
-        project_names = heartbeat_project_names(params[:project])
-        if project_names.empty? && params[:project].include?("/")
-          project_names = repo_project_names(*params[:project].split("/", 2))
-        end
-
-        render_badge(project_names)
+        render_badge(legacy_project_names(params[:project]))
       end
 
       private
+
+      # Badges made before the project/ and repo/ routes existed may start with
+      # those words, so the new routes fall back to the legacy lookup.
+      def legacy_project_names(path)
+        project_names = heartbeat_project_names(path)
+        return project_names if project_names.any? || !path.include?("/")
+
+        repo_project_names(*path.split("/", 2))
+      end
 
       # Supports lookup by slack_uid, username, or internal id.
       def set_badge_user
@@ -58,7 +64,8 @@ module Api
       def render_badge(project_names)
         return render_not_found_json("Project not found") if project_names.empty?
 
-        seconds = @user.heartbeats.where(project: project_names).duration_seconds
+        # Sum per project so gaps between different projects' sessions don't count.
+        seconds = @user.heartbeats.where(project: project_names).group(:project).duration_seconds.values.sum
         return head :bad_request if seconds <= 0
 
         # Handle aliases (comma-separated project names to sum)
