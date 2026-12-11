@@ -29,9 +29,21 @@ class Settings::BadgesController < Settings::BaseController
   end
 
   def project_list
-    @project_list ||= @user.project_repo_mappings.includes(:repository).distinct.map do |mapping|
-      { display_name: mapping.project_name,
-        repo_path: mapping.repository&.full_path || mapping.project_name }
+    @project_list ||= begin
+      mappings = @user.project_repo_mappings.includes(:repository).to_a
+      repo_counts = mappings.filter_map { |mapping| mapping.repository&.full_path }.tally
+
+      mappings.map do |mapping|
+        # A repo badge sums every linked project, so it only stands for this
+        # project when no other project shares the repo.
+        repo_path = if mapping.repository && repo_counts[mapping.repository.full_path] == 1
+          "repo/#{mapping.repository.full_path}"
+        else
+          "project/" + mapping.project_name.split("/").map { |segment| ERB::Util.url_encode(segment) }.join("/")
+        end
+
+        { display_name: mapping.project_name, repo_path: repo_path }
+      end
     end
   end
 

@@ -252,6 +252,9 @@ Rails.application.routes.draw do
       get "leaderboard/weekly", to: "leaderboard#weekly"
 
       get "stats", to: "stats#show"
+      get "badge/:user_id/repo/:owner/:name", to: "badges#repo", format: false, constraints: { owner: %r{[^/]+}, name: %r{[^/]+} }
+      get "badge/:user_id/project/*project", to: "badges#project", format: false
+      # Legacy: project name or owner/repo in one path. Kept so existing badges work.
       get "badge/:user_id/*project", to: "badges#show", format: false
 
       get "users/:username/stats", to: "stats#user_stats"
