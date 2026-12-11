@@ -8,8 +8,8 @@ module Api
       #
       # Generates a shields.io badge showing coding time for one project.
       def project
-        render_badge(heartbeat_project_names(params[:project]).presence ||
-          legacy_project_names("project/#{params[:project]}"))
+        render_badge(legacy_project_names("project/#{params[:project]}").presence ||
+          heartbeat_project_names(params[:project]))
       end
 
       # GET /api/v1/badge/:user_id/repo/:owner/:name
@@ -17,8 +17,8 @@ module Api
       # Generates a shields.io badge showing coding time summed across every
       # project linked to the repository.
       def repo
-        render_badge(repo_project_names(params[:owner], params[:name]).presence ||
-          legacy_project_names("repo/#{params[:owner]}/#{params[:name]}"))
+        render_badge(legacy_project_names("repo/#{params[:owner]}/#{params[:name]}").presence ||
+          repo_project_names(params[:owner], params[:name]))
       end
 
       # GET /api/v1/badge/:user_id/*project
@@ -32,7 +32,8 @@ module Api
       private
 
       # Badges made before the project/ and repo/ routes existed may start with
-      # those words, so the new routes fall back to the legacy lookup.
+      # those words, so the new routes try the legacy lookup first and keep
+      # their meaning.
       def legacy_project_names(path)
         project_names = heartbeat_project_names(path)
         return project_names if project_names.any? || !path.include?("/")
