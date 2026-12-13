@@ -31,7 +31,9 @@ RSpec.describe 'Api::V1::Badges', type: :request do
       description <<~DESC
         Redirects (307) to an img.shields.io badge URL showing the coding time a
         user has logged on one project, matched by its exact name. URL-encode
-        the name, e.g. `Pokemon%20Hackpad`. Accepts the same `label`, `color`,
+        the name, e.g. `Pokemon%20Hackpad`. Separate several names with commas
+        to show their combined time, e.g. `Pokemon%20Hackpad,Pokemon-Hackpad`;
+        encode a comma inside a name as `%2C`. Accepts the same `label`, `color`,
         `aliases` and shields.io pass-through query parameters as the legacy
         endpoint.
       DESC
@@ -40,7 +42,7 @@ RSpec.describe 'Api::V1::Badges', type: :request do
       parameter name: :user_id, in: :path, type: :string, required: true,
                 description: 'User identifier: Slack UID, username, or numeric internal ID.'
       parameter name: :project, in: :path, type: :string, required: true,
-                description: 'Exact project name.'
+                description: 'Exact project name, or several comma-separated names.'
 
       before do
         stub_request(:get, /img\.shields\.io/).to_return(status: 200, body: '<svg/>', headers: { 'Content-Type' => 'image/svg+xml' })

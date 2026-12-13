@@ -14,6 +14,16 @@ https://hackatime.hackclub.com/api/v1/badge/YOUR_ID/project/hackatime
 
 Replace `YOUR_ID` with your Slack ID or username. URL-encode any spaces or special characters in the name, so `Pokemon Hackpad` becomes `Pokemon%20Hackpad`. Names that differ only by a space or a dash are separate projects with separate badges.
 
+## Badge for several projects
+
+Separate project names with commas to show their combined time, like the project filter on your dashboard:
+
+```text
+.../api/v1/badge/YOUR_ID/project/Pokemon%20Hackpad,Pokemon-Hackpad
+```
+
+If a project name contains a comma, encode that comma as `%2C`. In [Settings → Badges](https://hackatime.hackclub.com/my/settings/badges), pick more than one project to get this URL.
+
 ## Badge for a GitHub repository
 
 Use `repo/` followed by the repository owner and name:

@@ -10,6 +10,7 @@
   import Select from "../../../components/Select.svelte";
   import SectionCard from "./components/SectionCard.svelte";
   import FormField from "../../../components/FormField.svelte";
+  import MultiSelectCombobox from "../../../components/MultiSelectCombobox.svelte";
   import { settingsPrivacy } from "../../../api";
 
   type Props = {
@@ -38,9 +39,28 @@
         : badge_themes[0] || "default",
     ),
   );
-  let selectedProject = $state(
-    untrack(() => badges.projects[0]?.repo_path || ""),
+  let selectedProjects = $state(
+    untrack(() => badges.projects.slice(0, 1).map((p) => p.display_name)),
   );
+
+  // Matches MAX_LISTED_PROJECTS in Api::V1::BadgesController.
+  const MAX_BADGE_PROJECTS = 20;
+
+  // One project keeps its own badge path; several are joined with commas,
+  // like the dashboard's project filter.
+  const selectedProjectPath = $derived.by(() => {
+    if (selectedProjects.length > MAX_BADGE_PROJECTS) return "";
+    if (selectedProjects.length === 1) {
+      return badges.projects.find((p) => p.display_name === selectedProjects[0])
+        ?.repo_path;
+    }
+    if (selectedProjects.length === 0) return "";
+
+    const names = selectedProjects.map((name) =>
+      name.split("/").map(encodeURIComponent).join("/"),
+    );
+    return `project/${names.join(",")}`;
+  });
 
   const badgeUrl = $derived.by(() => {
     const url = new URL(badges.general_badge_url);
@@ -49,8 +69,8 @@
   });
 
   const projectBadgeUrl = $derived(
-    badges.project_badge_base_url && selectedProject
-      ? `${badges.project_badge_base_url}${selectedProject}`
+    badges.project_badge_base_url && selectedProjectPath
+      ? `${badges.project_badge_base_url}${selectedProjectPath}`
       : "",
   );
 </script>
@@ -132,23 +152,34 @@
 
     {#if badges.projects.length > 0 && badges.project_badge_base_url}
       <div class="mt-6 border-t border-surface-200 pt-6">
-        <FormField inputId="badge_project" label="Project">
-          <Select
-            id="badge_project"
-            bind:value={selectedProject}
-            items={badges.projects.map((p) => ({
-              value: p.repo_path,
-              label: p.display_name,
-            }))}
-          />
-        </FormField>
-        <div class="mt-4">
-          {@render badgePreview(
-            projectBadgeUrl,
-            "Project stats badge preview",
-            projectBadgeUrl,
-          )}
-        </div>
+        <MultiSelectCombobox
+          label="Projects"
+          placeholder="Choose projects..."
+          emptyText="No projects found"
+          options={badges.projects.map((p) => ({
+            value: p.display_name,
+            label: p.display_name,
+          }))}
+          bind:selected={selectedProjects}
+        />
+        <p class="mt-2 text-xs text-muted">
+          Pick more than one project to show their combined time, up to {MAX_BADGE_PROJECTS}.
+        </p>
+        {#if selectedProjects.length > MAX_BADGE_PROJECTS}
+          <p class="mt-2 text-xs text-warning">
+            A badge can combine at most {MAX_BADGE_PROJECTS} projects. Remove {selectedProjects.length -
+              MAX_BADGE_PROJECTS} to get a URL.
+          </p>
+        {/if}
+        {#if projectBadgeUrl}
+          <div class="mt-4">
+            {@render badgePreview(
+              projectBadgeUrl,
+              "Project stats badge preview",
+              projectBadgeUrl,
+            )}
+          </div>
+        {/if}
       </div>
     {/if}
   </SectionCard>
