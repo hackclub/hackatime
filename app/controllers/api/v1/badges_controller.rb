@@ -4,12 +4,16 @@ module Api
       skip_before_action :verify_authenticity_token
       before_action :set_badge_user
 
+      MAX_LISTED_PROJECTS = 20
+
       # GET /api/v1/badge/:user_id/project/*project
       #
-      # Generates a shields.io badge showing coding time for one project.
+      # Generates a shields.io badge showing coding time for one project, or
+      # summed across a comma-separated list of projects.
       def project
         render_badge(legacy_project_names("project/#{params[:project]}").presence ||
-          heartbeat_project_names(params[:project]))
+          heartbeat_project_names(params[:project]).presence ||
+          listed_project_names)
       end
 
       # GET /api/v1/badge/:user_id/repo/:owner/:name
@@ -54,6 +58,16 @@ module Api
 
       def heartbeat_project_names(name)
         @user.heartbeats.where(project: name).exists? ? [ name ] : []
+      end
+
+      # Comma-separated names, as in the dashboard's project filter. Splits the
+      # raw path so a comma inside a name can be sent as %2C. Names without
+      # heartbeats are skipped.
+      def listed_project_names
+        raw_list = request.path.sub(%r{\A.*?/badge/[^/]+/project/}, "")
+        names = raw_list.split(",").map { |name| Rack::Utils.unescape_path(name).strip }
+                        .compact_blank.uniq.first(MAX_LISTED_PROJECTS)
+        names.length > 1 ? names.flat_map { |name| heartbeat_project_names(name) } : []
       end
 
       def repo_project_names(owner, name)
