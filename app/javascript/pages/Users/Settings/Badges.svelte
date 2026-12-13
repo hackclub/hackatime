@@ -43,9 +43,13 @@
     untrack(() => badges.projects.slice(0, 1).map((p) => p.display_name)),
   );
 
+  // Matches MAX_LISTED_PROJECTS in Api::V1::BadgesController.
+  const MAX_BADGE_PROJECTS = 20;
+
   // One project keeps its own badge path; several are joined with commas,
   // like the dashboard's project filter.
   const selectedProjectPath = $derived.by(() => {
+    if (selectedProjects.length > MAX_BADGE_PROJECTS) return "";
     if (selectedProjects.length === 1) {
       return badges.projects.find((p) => p.display_name === selectedProjects[0])
         ?.repo_path;
@@ -159,8 +163,14 @@
           bind:selected={selectedProjects}
         />
         <p class="mt-2 text-xs text-muted">
-          Pick more than one project to show their combined time.
+          Pick more than one project to show their combined time, up to {MAX_BADGE_PROJECTS}.
         </p>
+        {#if selectedProjects.length > MAX_BADGE_PROJECTS}
+          <p class="mt-2 text-xs text-warning">
+            A badge can combine at most {MAX_BADGE_PROJECTS} projects. Remove {selectedProjects.length -
+              MAX_BADGE_PROJECTS} to get a URL.
+          </p>
+        {/if}
         {#if projectBadgeUrl}
           <div class="mt-4">
             {@render badgePreview(

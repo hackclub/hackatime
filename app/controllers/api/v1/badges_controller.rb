@@ -67,7 +67,7 @@ module Api
         raw_list = request.path.sub(%r{\A.*?/badge/[^/]+/project/}, "")
         names = raw_list.split(",").map { |name| Rack::Utils.unescape_path(name).strip }
                         .compact_blank.uniq.first(MAX_LISTED_PROJECTS)
-        names.length > 1 ? names.flat_map { |name| heartbeat_project_names(name) } : []
+        names.flat_map { |name| heartbeat_project_names(name) }
       end
 
       def repo_project_names(owner, name)
