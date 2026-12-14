@@ -1,4 +1,6 @@
-// js-from-routes strips literal parentheses as optional route syntax.
 export function encodeProjectName(name: string): string {
-  return encodeURIComponent(name).replaceAll("(", "%28").replaceAll(")", "%29");
+  return encodeURIComponent(name).replace(
+    /[!'()*]/g,
+    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`
+  );
 }
