@@ -58,6 +58,21 @@ class Api::ProjectTimeTest < ActionDispatch::IntegrationTest
     assert_response :forbidden
   end
 
+  test "lapse clip seconds add up to lapse_seconds when clips have fractional seconds" do
+    t0 = Time.utc(2026, 3, 3, 12).to_f
+    [ [ 0, "clip-a" ], [ 0.6, "clip-b" ] ].each do |offset, clip|
+      create(:heartbeat, user: @user, project: "clips", time: t0 + offset, category: "timelapsing", type: "timelapse", entity: "Clip (#{clip})")
+    end
+    create(:heartbeat, user: @user, project: "clips", time: t0 + 1.2, category: "coding")
+
+    get "/api/v1/authenticated/project_time", params: @params.merge(projects: "clips"), headers: bearer(@user, "read")
+
+    assert_response :success
+    project = response.parsed_body["projects"].first
+    assert_equal 1, project["lapse_seconds"]
+    assert_equal project["lapse_seconds"], project["lapse_clips"].sum { it["seconds"] }
+  end
+
   test "rejects missing projects, loose dates and oversized ranges" do
     headers = bearer(@user, "read")
 

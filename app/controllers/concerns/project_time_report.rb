@@ -24,7 +24,7 @@ module ProjectTimeReport
         total_seconds: seconds(entry[:total]),
         ai_seconds: seconds(entry[:ai]),
         lapse_seconds: seconds(entry[:clips].values.sum),
-        lapse_clips: entry[:clips].sort.map { |clip_id, clip_seconds| { clip_id:, seconds: seconds(clip_seconds) } }
+        lapse_clips: lapse_clips(entry[:clips])
       }
     end
 
@@ -42,6 +42,17 @@ module ProjectTimeReport
 
   # Half to even, like the ::integer cast behind duration_seconds.
   def seconds(value) = value.round(half: :even)
+
+  # Rounds the running total, so the clips add up to lapse_seconds exactly
+  # and each clip is still within a second of its exact time.
+  def lapse_clips(clips)
+    running = 0.0
+    clips.sort.map do |clip_id, clip_seconds|
+      before = seconds(running)
+      running += clip_seconds
+      { clip_id:, seconds: seconds(running) - before }
+    end
+  end
 
   def project_time_names
     raw = params[:projects]
