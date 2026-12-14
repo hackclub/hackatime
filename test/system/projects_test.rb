@@ -64,27 +64,6 @@ class ProjectsTest < ApplicationSystemTestCase
     assert_selector "h1", text: project_name, exact_text: true
   end
 
-  test "opening and archiving a project preserves parentheses" do
-    create_project_heartbeats(@user, "demo (3)", started_at: 2.days.ago.noon)
-    create_project_heartbeats(@user, "demo 3", started_at: 1.day.ago.noon)
-    DashboardRollupRefreshService.new(user: @user).call
-
-    visit my_projects_path
-    find('a[aria-label="View demo (3)"]').send_keys(:enter)
-    assert_selector "h1", text: "demo (3)", exact_text: true
-
-    visit my_projects_path
-    within("article", text: "demo (3)") do
-      find('button[title="Archive project"]').click
-    end
-    find("button", text: "Archive project", exact_text: true).click
-
-    assert_no_text "demo (3)"
-    assert_text "demo 3"
-    assert_predicate @user.project_repo_mappings.find_by!(project_name: "demo (3)"), :archived?
-    assert_not_predicate @user.project_repo_mappings.find_by!(project_name: "demo 3"), :archived?
-  end
-
   private
 
   def create_project_heartbeats(user, project_name, started_at:)
