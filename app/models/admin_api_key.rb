@@ -7,6 +7,7 @@ class AdminApiKey < ApplicationRecord
     "users:read" => "Look up users and read their profiles, stats, projects and trust history",
     "users:write" => "Convict users and amend trust level audit logs",
     "heartbeats:read" => "Read heartbeats, IP addresses, machines, alts and the timeline",
+    "project_time:read" => "Read a user's total, AI and Lapse time on named projects",
     "poisons:read" => "View heartbeat poisons",
     "poisons:write" => "Poison and un-poison heartbeats",
     "leaderboard_shadowbans:read" => "View leaderboard shadowbans",

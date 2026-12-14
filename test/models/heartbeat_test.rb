@@ -16,6 +16,30 @@ class HeartbeatTest < ActiveSupport::TestCase
     ActiveJob::Base.queue_adapter = @original_queue_adapter
   end
 
+  test "project_time_breakdown gives each gap to the beat that opens it" do
+    user = create(:user)
+    t0 = Time.utc(2026, 3, 2, 12).to_f
+    beat = ->(offset, category, project: "app", type: "file", entity: "main.rb") {
+      create(:heartbeat, user:, time: t0 + offset, category:, project:, type:, entity:)
+    }
+    beat.(0, "coding")
+    beat.(30, "ai coding")       # 0 -> 30 is human: the coding beat opens it
+    beat.(90, "AI_Coding")       # 30 -> 90 is AI
+    beat.(400, "coding")         # 310s break: 120s re-entry for the coding beat
+    beat.(500, "ai coding")      # 400 -> 500 is human
+    beat.(1000, "timelapsing", type: "timelapse", entity: "Build (day 2) (clip-1)") # 500s break: 120s re-entry for clip-1
+    beat.(1060, " Timelapsing", type: "timelapse", entity: "Build (day 2) ( clip-1 )\n") # 1000 -> 1060 is clip-1
+    beat.(1100, "ai coding")     # 1060 -> 1100 is clip-1
+    beat.(1220, "coding")        # exactly 120s stays in the session and is AI
+    beat.(10, "ai coding", project: "other")
+
+    breakdown = user.heartbeats.project_time_breakdown(%w[app other])
+
+    assert_equal({ total: 650.0, ai: 180.0, clips: { "clip-1" => 220.0 } }, breakdown["app"])
+    assert_nil breakdown["other"]
+    assert_equal user.heartbeats.where(project: "app").duration_seconds, breakdown["app"][:total]
+  end
+
   test "home_folder_project_root finds projects named after a home folder" do
     found = {
       [ "C:/Users/kevin/Desktop/Code/game/main.py", "kevin", 3 ] => "C:/Users/kevin",

@@ -354,6 +354,7 @@ paths:
                             - users:read
                             - users:write
                             - heartbeats:read
+                            - project_time:read
                             - poisons:read
                             - poisons:write
                             - leaderboard_shadowbans:read
@@ -431,6 +432,7 @@ paths:
                           - users:read
                           - users:write
                           - heartbeats:read
+                          - project_time:read
                           - poisons:read
                           - poisons:write
                           - leaderboard_shadowbans:read
@@ -493,6 +495,7 @@ paths:
                     - users:read
                     - users:write
                     - heartbeats:read
+                    - project_time:read
                     - poisons:read
                     - poisons:write
                     - leaderboard_shadowbans:read
@@ -563,6 +566,7 @@ paths:
                       - users:read
                       - users:write
                       - heartbeats:read
+                      - project_time:read
                       - poisons:read
                       - poisons:write
                       - leaderboard_shadowbans:read
@@ -2859,6 +2863,131 @@ paths:
                         archived:
                           type: boolean
                           example: false
+        '404':
+          description: user not found
+  "/api/admin/v1/user/project_time":
+    get:
+      summary: Get a user's AI and Lapse time on projects
+      tags:
+      - Admin Utils
+      description: Total, AI and Lapse seconds for one user on named projects, without
+        exposing heartbeats. Requires the `project_time:read` admin API key scope.
+        Gaps between consecutive heartbeats are measured per project across all categories
+        and capped at 120s, so `total_seconds` matches the user's project time. A
+        gap of 120s or less belongs to the heartbeat that opens it; a longer gap starts
+        a session whose 120s re-entry credit belongs to the heartbeat that opens the
+        session. `ai_seconds` is the share credited to `ai coding` heartbeats, so
+        AI and non-AI seconds add up to the total. `lapse_seconds` is the share credited
+        to heartbeats Lapse synced (type `timelapse` or category `timelapsing`, entity
+        `<clip name> (<clip id>)`), split per clip. Lapse seconds are part of the
+        total, not added to it. Categories and types are reported by the user's client,
+        not verified. Hidden and poisoned heartbeats are excluded. Sessions that started
+        before start_date lose the gap that crosses it.
+      security:
+      - AdminToken: []
+      parameters:
+      - name: user_id
+        in: query
+        description: User ID. Either user_id or id may be supplied.
+        schema:
+          type: string
+      - name: projects
+        in: query
+        description: Comma-separated project names, matched exactly and case-sensitively
+          (at most 50). Use projects[]= for names containing commas.
+        schema:
+          type: string
+      - name: start_date
+        in: query
+        description: 'Start: a UTC day (YYYY-MM-DD) or epoch seconds, inclusive.'
+        schema:
+          type: string
+      - name: end_date
+        in: query
+        description: 'End: a UTC day (YYYY-MM-DD, the whole day included) or epoch
+          seconds (exclusive). At most 366 days after start_date.'
+        schema:
+          type: string
+      responses:
+        '200':
+          description: successful
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - user_id
+                - banned
+                - start_time
+                - end_time
+                - total_seconds
+                - ai_seconds
+                - lapse_seconds
+                - projects
+                properties:
+                  user_id:
+                    type: integer
+                    example: 42
+                  banned:
+                    type: boolean
+                    example: false
+                    description: Whether the user is banned (trust level red)
+                  start_time:
+                    type: string
+                    format: date-time
+                    example: '2026-03-01T00:00:00Z'
+                  end_time:
+                    type: string
+                    format: date-time
+                    example: '2026-03-03T00:00:00Z'
+                    description: Exclusive
+                  total_seconds:
+                    type: integer
+                    example: 150
+                  ai_seconds:
+                    type: integer
+                    example: 30
+                  lapse_seconds:
+                    type: integer
+                    example: 60
+                  projects:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - name
+                      - total_seconds
+                      - ai_seconds
+                      - lapse_seconds
+                      - lapse_clips
+                      properties:
+                        name:
+                          type: string
+                          example: thesis
+                        total_seconds:
+                          type: integer
+                          example: 150
+                        ai_seconds:
+                          type: integer
+                          example: 30
+                        lapse_seconds:
+                          type: integer
+                          example: 60
+                        lapse_clips:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              clip_id:
+                                type: string
+                                example: clip-1
+                              seconds:
+                                type: integer
+                                example: 60
+        '400':
+          description: missing projects, invalid dates or a range over 366 days
+        '403':
+          description: the admin API key lacks the project_time:read scope
         '404':
           description: user not found
   "/api/admin/v1/user/trust_logs":
