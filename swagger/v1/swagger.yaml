@@ -1313,6 +1313,74 @@ paths:
             or invalid (empty body), or when the authenticated user is banned (`trust_level
             == "red"`) via the `ensure_no_ban` before_action (which responds with
             a `{ "error": "Unauthorized" }` body).'
+  "/api/v1/authenticated/project_time":
+    get:
+      summary: Get project time with AI and Lapse breakdown
+      tags:
+      - OAuth2-specific
+      description: 'Total, AI and Lapse seconds for the authenticated user on named
+        projects. Requires an OAuth2 access token with the `read` scope. Counted like
+        `/api/admin/v1/user/project_time`: per-project gaps capped at 120s, each credited
+        to the heartbeat that opens it, so AI and non-AI seconds add up to the total.'
+      security:
+      - OAuth2:
+        - read
+      parameters:
+      - name: projects
+        in: query
+        description: Comma-separated project names, matched exactly (at most 50).
+        schema:
+          type: string
+      - name: start_date
+        in: query
+        description: 'Start: a UTC day (YYYY-MM-DD) or epoch seconds, inclusive.'
+        schema:
+          type: string
+      - name: end_date
+        in: query
+        description: 'End: a UTC day (YYYY-MM-DD, the whole day included) or epoch
+          seconds (exclusive). At most 366 days after start_date.'
+        schema:
+          type: string
+      responses:
+        '200':
+          description: successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user_id:
+                    type: integer
+                    example: 42
+                  banned:
+                    type: boolean
+                    example: false
+                  start_time:
+                    type: string
+                    format: date-time
+                    example: '2026-03-01T00:00:00Z'
+                  end_time:
+                    type: string
+                    format: date-time
+                    example: '2026-03-03T00:00:00Z'
+                  total_seconds:
+                    type: integer
+                    example: 150
+                  ai_seconds:
+                    type: integer
+                    example: 30
+                  lapse_seconds:
+                    type: integer
+                    example: 60
+                  projects:
+                    type: array
+                    items:
+                      type: object
+        '403':
+          description: insufficient scope
+        '401':
+          description: unauthorized
   "/api/v1/authenticated/streak":
     get:
       summary: Get streak

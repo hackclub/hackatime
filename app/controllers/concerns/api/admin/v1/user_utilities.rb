@@ -4,6 +4,7 @@ module Api
       module UserUtilities
         extend ActiveSupport::Concern
         include DateParsing
+        include ProjectTimeReport
 
         HEARTBEAT_RESPONSE_COLUMNS = [
           *%i[id time created_at lineno cursorpos is_write project language entity branch category dependencies editor machine operating_system type project_root_count user_agent line_additions line_deletions ip_address lines source_type],
@@ -24,6 +25,7 @@ module Api
 
         included do
           require_admin_api_key_scope "users:read", only: %i[get_user_by_email search_users_fuzzy user_info user_info_batch user_projects trust_logs]
+          require_admin_api_key_scope "project_time:read", only: :user_project_time
           require_admin_api_key_scope "heartbeats:read", only: %i[get_users_by_ip get_users_by_machine user_stats user_heartbeats user_heartbeat_values]
           require_admin_api_key_scope "users:write", only: :user_convict
           before_action :can_write!, only: [ :user_convict ]
@@ -120,6 +122,13 @@ module Api
               }
             }
           }
+        end
+
+        def user_project_time
+          user = find_user_by_id
+          return unless user
+
+          render_project_time(user)
         end
 
         def user_stats

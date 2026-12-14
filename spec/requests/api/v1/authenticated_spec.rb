@@ -86,6 +86,54 @@ RSpec.describe 'Api::V1::Authenticated', type: :request do
     end
   end
 
+  path '/api/v1/authenticated/project_time' do
+    get('Get project time with AI and Lapse breakdown') do
+      tags 'OAuth2-specific'
+      description <<~DESC.squish
+        Total, AI and Lapse seconds for the authenticated user on named projects. Requires an OAuth2 access token with the
+        `read` scope. Counted like `/api/admin/v1/user/project_time`: per-project gaps capped at 120s, each credited to
+        the heartbeat that opens it, so AI and non-AI seconds add up to the total.
+      DESC
+      security [ { OAuth2: [ 'read' ] } ]
+      produces 'application/json'
+
+      parameter name: :projects, in: :query, type: :string, description: 'Comma-separated project names, matched exactly (at most 50).'
+      parameter name: :start_date, in: :query, type: :string, description: 'Start: a UTC day (YYYY-MM-DD) or epoch seconds, inclusive.'
+      parameter name: :end_date, in: :query, type: :string, description: 'End: a UTC day (YYYY-MM-DD, the whole day included) or epoch seconds (exclusive). At most 366 days after start_date.'
+
+      let(:Authorization) { "Bearer dev-api-key-12345" }
+      let(:projects) { 'thesis' }
+      let(:start_date) { '2026-03-01' }
+      let(:end_date) { '2026-03-02' }
+
+      response(200, 'successful') do
+        before { Doorkeeper::AccessToken.by_token('dev-api-key-12345').update!(scopes: 'read') }
+
+        schema type: :object,
+          properties: {
+            user_id: { type: :integer, example: 42 },
+            banned: { type: :boolean, example: false },
+            start_time: { type: :string, format: 'date-time', example: '2026-03-01T00:00:00Z' },
+            end_time: { type: :string, format: 'date-time', example: '2026-03-03T00:00:00Z' },
+            total_seconds: { type: :integer, example: 150 },
+            ai_seconds: { type: :integer, example: 30 },
+            lapse_seconds: { type: :integer, example: 60 },
+            projects: { type: :array, items: { type: :object } }
+          }
+        run_test!
+      end
+
+      response(403, 'insufficient scope') do
+        run_test!
+      end
+
+      response(401, 'unauthorized') do
+        let(:Authorization) { 'Bearer invalid' }
+        run_test!
+      end
+    end
+  end
+
   path '/api/v1/authenticated/streak' do
     get('Get streak') do
       tags 'OAuth2-specific'

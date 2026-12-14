@@ -282,6 +282,7 @@ Rails.application.routes.draw do
         get "hours", to: "hours#index"
         get "streak", to: "streak#show"
         get "projects", to: "projects#index"
+        get "project_time", to: "project_time#show"
         # get "projects/:name", to: "projects#show", constraints: { name: /.+/ }
         get "heartbeats/latest", to: "heartbeats#latest"
         get "api_keys", to: "api_keys#index"
@@ -300,6 +301,7 @@ Rails.application.routes.draw do
         get "user/get_users_by_machine", to: "admin#get_users_by_machine"
         get "user/stats", to: "admin#user_stats"
         get "user/projects", to: "admin#user_projects"
+        get "user/project_time", to: "admin#user_project_time"
         get "user/trust_logs", to: "admin#trust_logs"
         get "banned_users", to: "admin#banned_users"
         post "user/get_user_by_email", to: "admin#get_user_by_email"

@@ -12,6 +12,15 @@ module Heartbeatable
     COALESCE(SUM(duration) FILTER (WHERE ai AND day = 4), 0), COALESCE(SUM(duration) FILTER (WHERE ai AND day = 5), 0),
     COALESCE(SUM(duration) FILTER (WHERE ai AND day = 6), 0)
   SQL
+  # ari-webhooks' isAiCoding and lapseClipIdOf: "ai coding" in any case with _
+  # or - for spaces, and the clip id Lapse writes as "<clip name> (<clip id>)"
+  # on beats typed timelapse or categorised timelapsing.
+  # BTRIM strips the whitespace Go's strings.TrimSpace does, not only spaces.
+  PROJECT_TIME_BEAT_COLUMNS = <<~'SQL'.squish.freeze
+    REPLACE(REPLACE(LOWER(BTRIM(category, E' \t\n\r\f\x0B')), '_', ' '), '-', ' ') = 'ai coding' AS ai,
+    CASE WHEN LOWER(BTRIM(type, E' \t\n\r\f\x0B')) = 'timelapse' OR LOWER(BTRIM(category, E' \t\n\r\f\x0B')) = 'timelapsing'
+      THEN NULLIF(BTRIM(SUBSTRING(BTRIM(entity, E' \t\n\r\f\x0B') FROM '\(([^(]*)\)$'), E' \t\n\r\f\x0B'), '') END AS clip
+  SQL
   STREAK_DAY_SECONDS = 15.minutes.to_i
   # Far above any real streak, so heartbeats backdated by years cannot make
   # one streak lookup walk thousands of days.
@@ -43,6 +52,48 @@ module Heartbeatable
   class_methods do
     def heartbeat_timeout_duration(duration = nil)
       duration ? (@heartbeat_timeout_duration = duration) : (@heartbeat_timeout_duration || 2.minutes)
+    end
+
+    # Each project's seconds, with the AI and Lapse share, counted the way
+    # hackclub/ari-webhooks' SpansFromHeartbeats does: gaps are measured per
+    # project across all categories, each worth at most the timeout. A gap
+    # within the timeout belongs to the heartbeat that opens it; a longer gap
+    # starts a session whose capped re-entry credit belongs to the heartbeat
+    # that opens the session. Unlike durations_by_day, which gives every gap
+    # to the heartbeat that closes it, AI and non-AI seconds add up to the
+    # project's duration_seconds.
+    # Returns { project => { total:, ai:, clips: { clip_id => seconds } } }.
+    def project_time_breakdown(projects)
+      timeout = heartbeat_timeout_duration.to_i
+      beats = where(project: projects).with_valid_timestamps.unscope(:select, :order)
+                                      .select(:project, :time, :id, Arel.sql(PROJECT_TIME_BEAT_COLUMNS))
+
+      rows = connection.select_rows(<<~SQL.squish, "Project Time Breakdown")
+        SELECT project, clip, COALESCE(SUM(seconds), 0), COALESCE(SUM(seconds) FILTER (WHERE ai), 0)
+        FROM (
+          SELECT project,
+                 LEAST(gap, #{timeout}) AS seconds,
+                 CASE WHEN gap > #{timeout} THEN ai ELSE prev_ai END AS ai,
+                 CASE WHEN gap > #{timeout} THEN clip ELSE prev_clip END AS clip
+          FROM (
+            SELECT project, ai, clip,
+                   time - LAG(time) OVER w AS gap,
+                   LAG(ai) OVER w AS prev_ai,
+                   LAG(clip) OVER w AS prev_clip
+            FROM (#{beats.to_sql}) AS beats
+            WINDOW w AS (PARTITION BY project ORDER BY time, id)
+          ) AS gaps
+          WHERE gap IS NOT NULL
+        ) AS credits
+        GROUP BY project, clip
+      SQL
+
+      rows.each_with_object({}) do |(project, clip, seconds, ai), result|
+        entry = result[project] ||= { total: 0.0, ai: 0.0, clips: {} }
+        entry[:total] += seconds.to_f
+        entry[:ai] += ai.to_f
+        entry[:clips][clip] = seconds.to_f if clip
+      end
     end
 
     # Durations per user, split into non-AI seconds and AI seconds for each

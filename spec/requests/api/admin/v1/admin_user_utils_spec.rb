@@ -807,6 +807,105 @@ RSpec.describe 'Api::Admin::V1::UserUtils', type: :request, openapi_spec: 'admin
     end
   end
 
+  path '/api/admin/v1/user/project_time' do
+    get('Get a user\'s AI and Lapse time on projects') do
+      tags 'Admin Utils'
+      description <<~DESC.squish
+        Total, AI and Lapse seconds for one user on named projects, without exposing heartbeats.
+        Requires the `project_time:read` admin API key scope. Gaps between consecutive heartbeats are measured per project
+        across all categories and capped at 120s, so `total_seconds` matches the user's project time. A gap of 120s or less
+        belongs to the heartbeat that opens it; a longer gap starts a session whose 120s re-entry credit belongs to the
+        heartbeat that opens the session. `ai_seconds` is the share credited to `ai coding` heartbeats, so AI and non-AI
+        seconds add up to the total. `lapse_seconds` is the share credited to heartbeats Lapse synced (type `timelapse` or
+        category `timelapsing`, entity `<clip name> (<clip id>)`), split per clip. Lapse seconds are part of the total, not added to it. Categories and types are reported by the
+        user's client, not verified. Hidden and poisoned heartbeats are excluded. Sessions that started before start_date
+        lose the gap that crosses it.
+      DESC
+      security [ AdminToken: [] ]
+      produces 'application/json'
+
+      parameter name: :user_id, in: :query, type: :string, description: 'User ID. Either user_id or id may be supplied.'
+      parameter name: :projects, in: :query, type: :string, description: 'Comma-separated project names, matched exactly and case-sensitively (at most 50). Use projects[]= for names containing commas.'
+      parameter name: :start_date, in: :query, type: :string, description: 'Start: a UTC day (YYYY-MM-DD) or epoch seconds, inclusive.'
+      parameter name: :end_date, in: :query, type: :string, description: 'End: a UTC day (YYYY-MM-DD, the whole day included) or epoch seconds (exclusive). At most 366 days after start_date.'
+
+      let(:Authorization) { "Bearer dev-admin-api-key-12345" }
+      let(:user) { create(:user) }
+      let(:user_id) { user.id }
+      let(:projects) { 'thesis' }
+      let(:start_date) { '2026-03-01' }
+      let(:end_date) { '2026-03-02' }
+
+      response(200, 'successful') do
+        before do
+          t0 = Time.utc(2026, 3, 1, 12).to_f
+          create(:heartbeat, user:, project: 'thesis', time: t0, category: 'coding')
+          create(:heartbeat, user:, project: 'thesis', time: t0 + 60, category: 'ai coding')
+          create(:heartbeat, user:, project: 'thesis', time: t0 + 90, category: 'timelapsing', type: 'timelapse', entity: 'Day 1 (clip-1)')
+          create(:heartbeat, user:, project: 'thesis', time: t0 + 150, category: 'coding')
+        end
+
+        schema type: :object,
+          required: %w[user_id banned start_time end_time total_seconds ai_seconds lapse_seconds projects],
+          properties: {
+            user_id: { type: :integer, example: 42 },
+            banned: { type: :boolean, example: false, description: 'Whether the user is banned (trust level red)' },
+            start_time: { type: :string, format: 'date-time', example: '2026-03-01T00:00:00Z' },
+            end_time: { type: :string, format: 'date-time', example: '2026-03-03T00:00:00Z', description: 'Exclusive' },
+            total_seconds: { type: :integer, example: 150 },
+            ai_seconds: { type: :integer, example: 30 },
+            lapse_seconds: { type: :integer, example: 60 },
+            projects: {
+              type: :array,
+              items: {
+                type: :object,
+                required: %w[name total_seconds ai_seconds lapse_seconds lapse_clips],
+                properties: {
+                  name: { type: :string, example: 'thesis' },
+                  total_seconds: { type: :integer, example: 150 },
+                  ai_seconds: { type: :integer, example: 30 },
+                  lapse_seconds: { type: :integer, example: 60 },
+                  lapse_clips: {
+                    type: :array,
+                    items: {
+                      type: :object,
+                      properties: {
+                        clip_id: { type: :string, example: 'clip-1' },
+                        seconds: { type: :integer, example: 60 }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        run_test! do |response|
+          body = JSON.parse(response.body)
+          expect(body.values_at('total_seconds', 'ai_seconds', 'lapse_seconds')).to eq([ 150, 30, 60 ])
+          expect(body['projects'].first['lapse_clips']).to eq([ { 'clip_id' => 'clip-1', 'seconds' => 60 } ])
+        end
+      end
+
+      response(400, 'missing projects, invalid dates or a range over 366 days') do
+        let(:start_date) { '2024-01-01' }
+        run_test!
+      end
+
+      response(403, 'the admin API key lacks the project_time:read scope') do
+        let(:Authorization) do
+          key = create(:admin_api_key, scopes: [ 'users:read', 'heartbeats:read' ])
+          "Bearer #{key.token}"
+        end
+        run_test!
+      end
+
+      response(404, 'user not found') do
+        let(:user_id) { '0' }
+        run_test!
+      end
+    end
+  end
+
   path '/api/admin/v1/user/trust_logs' do
     get('Get user trust logs') do
       tags 'Admin Utils'

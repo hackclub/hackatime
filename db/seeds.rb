@@ -34,7 +34,7 @@ if Rails.env.development? || Rails.env.test?
     key.user = test_user
     key.token = admin_api_token
     key.scopes = AdminApiKey::SCOPES.keys
-  end
+  end.update!(scopes: AdminApiKey::SCOPES.keys)
 
   # Create a sign-in token that doesn't expire
   token = test_user.sign_in_tokens.find_or_create_by(token: 'testing-token') do |t|
