@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { encodeProjectName } from "../encodeProjectName";
   import { Form, Link } from "@inertiajs/svelte";
   import Archive from "hcicons-svelte/archive";
   import Clock from "hcicons-svelte/clock";
@@ -36,7 +37,7 @@
   } = $props();
 
   const key = $derived(project.url_safe ? project.project_key : null);
-  const encodedKey = $derived(key ? encodeURIComponent(key) : null);
+  const encodedKey = $derived(key ? encodeProjectName(key) : null);
   const showPath = $derived(
     encodedKey
       ? myProjectRepoMappings.show.path({ projectName: encodedKey })

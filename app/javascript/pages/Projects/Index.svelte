@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { encodeProjectName } from "./encodeProjectName";
   import { Deferred, Link, router } from "@inertiajs/svelte";
   import Search from "hcicons-svelte/search";
   import { WindowVirtualizer } from "virtua/svelte";
@@ -175,7 +176,7 @@
       restoring
         ? myProjectRepoMappings.unarchive
         : myProjectRepoMappings.archive
-    ).path({ projectName: encodeURIComponent(project.project_key) });
+    ).path({ projectName: encodeProjectName(project.project_key) });
 
     pendingStatusAction = {
       path,

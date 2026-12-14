@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { encodeProjectName } from "../encodeProjectName";
   import { router } from "@inertiajs/svelte";
   import Button from "../../../components/Button.svelte";
   import Modal from "../../../components/Modal.svelte";
@@ -32,7 +33,7 @@
     toggling = true;
     router.patch(
       myProjectRepoMappings.toggleShare.path({
-        projectName: encodeURIComponent(projectName),
+        projectName: encodeProjectName(projectName),
       }),
       {},
       { preserveScroll: true, onFinish: () => (toggling = false) },
