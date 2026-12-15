@@ -9,7 +9,7 @@ class Api::V1::StatsController < ApplicationController
     # take either user_id with a start date & end date
     start_date = parse_date_param(:start_date, default: 10.years.ago, boundary: :start)
     return if performed?
-    end_date = parse_date_param(:end_date, default: Date.today.end_of_day, boundary: :end)
+    end_date = parse_date_param(:end_date, default: Date.current.end_of_day, boundary: :end)
     return if performed?
 
     query = Heartbeat.where(time: start_date..end_date)
@@ -33,7 +33,7 @@ class Api::V1::StatsController < ApplicationController
     # Used by the github stats page feature
     start_date = parse_datetime_param(:start_date, default: 10.years.ago)
     return if performed?
-    end_date = parse_datetime_param(:end_date, default: Date.today.end_of_day)
+    end_date = parse_datetime_param(:end_date, default: Date.current.end_of_day)
     return if performed?
 
     # /api/v1/users/current/stats?filter_by_project=harbor,high-seas
@@ -115,7 +115,7 @@ class Api::V1::StatsController < ApplicationController
   def user_spans
     start_date = parse_datetime_param(:start_date, default: 10.years.ago)
     return if performed?
-    end_date = parse_datetime_param(:end_date, default: Date.today.end_of_day)
+    end_date = parse_datetime_param(:end_date, default: Date.current.end_of_day)
     return if performed?
 
     heartbeats = @user.heartbeats.where(time: start_date.to_f..end_date.to_f)

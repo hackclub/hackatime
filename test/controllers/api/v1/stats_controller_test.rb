@@ -1,6 +1,27 @@
 require "test_helper"
 
 class Api::V1::StatsControllerTest < ActionDispatch::IntegrationTest
+  test "user_stats default end date uses the application timezone" do
+    user = create(:user, username: "stats_timezone_#{SecureRandom.hex(3)}", allow_public_stats_lookup: true)
+    create_heartbeat(user:, time: Time.utc(2026, 4, 15, 5, 30, 0).to_f, project: "Galactic_war", category: "coding")
+    create_heartbeat(user:, time: Time.utc(2026, 4, 15, 7, 30, 0).to_f, project: "Galactic_war", category: "coding")
+
+    old_timezone = Time.zone
+    Time.zone = "America/Los_Angeles"
+    travel_to Time.utc(2026, 4, 15, 1, 0, 0) do
+      get "/api/v1/users/#{user.username}/stats", params: {
+        total_seconds: "true",
+        start_date: "2026-04-14",
+        filter_by_project: "Galactic_war"
+      }
+
+      assert_response :success
+      assert_equal 0, JSON.parse(response.body).fetch("total_seconds")
+    end
+  ensure
+    Time.zone = old_timezone
+  end
+
   test "user_stats total_seconds matches full summary total for the same filters" do
     user = create(:user, username: "stats_user_#{SecureRandom.hex(3)}")
 
