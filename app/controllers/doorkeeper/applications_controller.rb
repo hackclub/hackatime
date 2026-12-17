@@ -114,7 +114,22 @@ module Doorkeeper
     end
 
     def set_application
-      @application = current_resource_owner.oauth_applications.find(params[:id])
+      @application = current_resource_owner.oauth_applications.find_by(id: params[:id])
+      return if @application
+
+      if redirect_to_admin_application?
+        application = OauthApplication.find(params[:id])
+        target = action_name == "edit" ? edit_admin_oauth_application_path(application) : admin_oauth_application_path(application)
+        return redirect_to(target)
+      end
+
+      raise ActiveRecord::RecordNotFound
+    end
+
+    def redirect_to_admin_application?
+      action_name.in?(%w[show edit]) &&
+        request.format.html? &&
+        current_user&.can_manage_oauth_applications?
     end
 
     def application_params
@@ -166,7 +181,7 @@ module Doorkeeper
           redirect_to_hca_login: @application.redirect_to_hca_login?,
           scopes: @application.scopes.to_a.map(&:to_s),
           redirect_uris: redirect_uris_for(@application),
-          can_toggle_verified: current_user&.admin_level_superadmin? || current_user&.admin_level_ultraadmin? || false
+          can_toggle_verified: current_user&.can_manage_oauth_applications? || false
         },
         secret: {
           value: secret,

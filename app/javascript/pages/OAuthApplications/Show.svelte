@@ -204,7 +204,7 @@
             <Button
               type="submit"
               variant="surface"
-              class={`w-full ${application.verified ? "border-yellow/40! bg-yellow/40! text-yellow! hover:bg-yellow/60!" : "!border-green/45 bg-green/40! !text-green! hover:bg-green/60!"}`}
+              class={`w-full ${application.verified ? "border-yellow/45! bg-yellow/15! text-yellow! hover:bg-yellow/25!" : "border-green/45! bg-green/15! text-green! hover:bg-green/25!"}`}
             >
               {application.verified
                 ? "Remove verification"
