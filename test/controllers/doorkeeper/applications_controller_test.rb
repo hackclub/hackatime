@@ -35,6 +35,94 @@ class Doorkeeper::ApplicationsControllerTest < ActionDispatch::IntegrationTest
     assert_response :not_found
   end
 
+  test "show returns 404 for another user's application when signed in as admin or viewer" do
+    other_user = create(:user)
+    other_user_application = create_application_for(other_user, name: "Private App")
+
+    %i[admin viewer].each do |role|
+      sign_in_as(create(:user, role))
+      get oauth_application_path(other_user_application)
+
+      assert_response :not_found
+    end
+  end
+
+  test "show redirects superadmin and ultraadmin to admin page for another user's application" do
+    owner = create(:user)
+    application = create_application_for(owner, name: "Member App")
+
+    %i[superadmin ultraadmin].each do |role|
+      sign_in_as(create(:user, role))
+      get oauth_application_path(application)
+
+      assert_redirected_to admin_oauth_application_path(application)
+    end
+  end
+
+  test "show redirects superadmin to admin page for an ownerless application" do
+    application = create(:oauth_application, **valid_application_params(name: "Orphan App"), owner: nil)
+
+    sign_in_as(create(:user, :superadmin))
+    get oauth_application_path(application)
+
+    assert_redirected_to admin_oauth_application_path(application)
+  end
+
+  test "edit redirects superadmin to admin edit page for another user's application" do
+    owner = create(:user)
+    application = create_application_for(owner, name: "Member App")
+
+    sign_in_as(create(:user, :superadmin))
+    get edit_oauth_application_path(application)
+
+    assert_redirected_to edit_admin_oauth_application_path(application)
+  end
+
+  test "show returns 404 for superadmin when application does not exist" do
+    sign_in_as(create(:user, :superadmin))
+    get oauth_application_path(999_999)
+
+    assert_response :not_found
+  end
+
+  test "show renders owner page for superadmin viewing their own application" do
+    superadmin = create(:user, :superadmin)
+    application = create_application_for(superadmin, name: "Own App")
+
+    sign_in_as(superadmin)
+    get oauth_application_path(application)
+
+    assert_response :success
+    assert_inertia_component "OAuthApplications/Show"
+    assert_equal true, inertia.props.dig("application", "can_toggle_verified")
+  end
+
+  test "superadmin cannot mutate or fetch json for another user's application through doorkeeper owner routes" do
+    owner = create(:user)
+    application = create_application_for(owner, name: "Member App")
+
+    sign_in_as(create(:user, :superadmin))
+
+    get oauth_application_path(application, format: :json)
+    assert_response :not_found
+
+    patch oauth_application_path(application), params: {
+      doorkeeper_application: valid_application_form_params(name: "Renamed")
+    }
+    assert_response :not_found
+    assert_equal "Member App", application.reload.name
+
+    assert_no_difference -> { OauthApplication.count } do
+      delete oauth_application_path(application)
+    end
+    assert_response :not_found
+
+    previous_secret = application.secret
+    post rotate_secret_oauth_application_path(application)
+    assert_response :not_found
+    assert_equal previous_secret, application.reload.secret
+  end
+
   test "show renders inertia payload with application details" do
     user = create(:user)
     application = create_application_for(user, name: "Show App")
