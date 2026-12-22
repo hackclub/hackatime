@@ -87,7 +87,7 @@ class ImportsExportsSettingsTest < ApplicationSystemTestCase
         in_flight += 1
         max_in_flight = [ max_in_flight, in_flight ].max
       end
-      sleep 1.5
+      sleep 4 # longer than the polling interval, so fixed-interval polls would overlap
       serialize.call(import_run)
     ensure
       lock.synchronize { in_flight -= 1 }
@@ -95,9 +95,9 @@ class ImportsExportsSettingsTest < ApplicationSystemTestCase
 
     begin
       HeartbeatImportRunner.define_singleton_method(:serialize, slow_serialize)
-      sleep 10
+      sleep 12
       run.update!(state: :completed, imported_count: 10, skipped_count: 1, finished_at: Time.current)
-      assert_text "10 imported, 1 skipped", wait: 10
+      assert_text "10 imported, 1 skipped", wait: 20
     ensure
       HeartbeatImportRunner.define_singleton_method(:serialize, serialize)
     end
