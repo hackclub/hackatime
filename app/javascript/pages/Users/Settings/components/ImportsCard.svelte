@@ -74,10 +74,12 @@
       : null,
   );
 
+  // "rest" waits for each response before scheduling the next request, so a slow
+  // server can't cause overlapping polls.
   const { start: startPolling, stop: stopPolling } = usePoll(
-    1000,
+    3000,
     { only: ["latest_heartbeat_import", "remote_import_cooldown_until"] },
-    { autoStart: false },
+    { autoStart: false, mode: "rest", background: "pause" },
   );
 
   $effect(() => {

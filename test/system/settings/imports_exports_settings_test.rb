@@ -61,4 +61,48 @@ class ImportsExportsSettingsTest < ApplicationSystemTestCase
 
     assert_text "Available again in"
   end
+
+  test "import status updates without overlapping polls when the server is slow" do
+    run = create(
+      :heartbeat_import_run,
+      user: @user,
+      source_kind: :wakatime_dump,
+      state: :waiting_for_dump,
+      encrypted_api_key: "secret",
+      remote_requested_at: 2.minutes.ago
+    )
+
+    visit my_settings_imports_exports_path
+    assert_button "Export all heartbeats"
+    assert_text "Waiting for heartbeats"
+
+    lock = Mutex.new
+    in_flight = 0
+    max_in_flight = 0
+    requests = 0
+    serialize = HeartbeatImportRunner.method(:serialize)
+    slow_serialize = lambda do |import_run|
+      lock.synchronize do
+        requests += 1
+        in_flight += 1
+        max_in_flight = [ max_in_flight, in_flight ].max
+      end
+      sleep 1.5
+      serialize.call(import_run)
+    ensure
+      lock.synchronize { in_flight -= 1 }
+    end
+
+    begin
+      HeartbeatImportRunner.define_singleton_method(:serialize, slow_serialize)
+      sleep 10
+      run.update!(state: :completed, imported_count: 10, skipped_count: 1, finished_at: Time.current)
+      assert_text "10 imported, 1 skipped", wait: 10
+    ensure
+      HeartbeatImportRunner.define_singleton_method(:serialize, serialize)
+    end
+
+    assert_operator requests, :>=, 2
+    assert_equal 1, max_in_flight
+  end
 end
