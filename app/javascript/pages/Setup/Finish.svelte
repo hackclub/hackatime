@@ -75,7 +75,7 @@
       <p class="mb-3 text-sm">
         Fraud means trying to make it look like you're coding when you are not,
         including using scripts, bots, manipulated heartbeats, spoofed editor
-        activity or API abuse.
+        activity, manually retyping code you didn't come up with yourself, or API abuse.
       </p>
       <p class="text-sm">
         We have a zero-tolerance policy for fraud. Attempting to cheat the
