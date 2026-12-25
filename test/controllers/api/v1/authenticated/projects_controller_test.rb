@@ -22,6 +22,14 @@ class Api::V1::Authenticated::ProjectsControllerTest < ActionDispatch::Integrati
     assert_equal all_time, projects.first
   end
 
+  test "start and end do not move the discovery window" do
+    projects = fetch_projects(since: 7.days.ago.iso8601, end: 10.days.ago.iso8601)
+    assert_equal [ "new_project" ], projects.pluck("name")
+    assert_equal fetch_projects(end: 10.days.ago.iso8601).find { |project| project["name"] == "new_project" }, projects.first
+
+    assert_equal [ "new_project" ], project_names(until: 10.days.ago.iso8601, start: 7.days.ago.iso8601)
+  end
+
   test "until_date is accepted as an alias for until" do
     assert_equal %w[new_project old_project], project_names(until_date: 10.days.ago.iso8601)
     assert_equal [], project_names(until_date: 30.days.ago.iso8601)
