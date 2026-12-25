@@ -24,12 +24,22 @@ module Api
         def project_details
           return project_stats_query.project_details if params.values_at(:since, :until, :until_date).all?(&:blank?)
 
-          names = project_stats_query.project_names
+          names = discovery_query.project_names
           names &= params[:projects].split(",").map(&:strip) if params[:projects].present?
           # project_details treats an empty list as "all projects".
           return [] if names.empty?
 
           project_stats_query.project_details(names: names)
+        end
+
+        # Only the window params, or discovery would fall back to start/end.
+        def discovery_query
+          ProjectStatsQuery.new(
+            user: current_user,
+            params: params.slice(:since, :until, :until_date),
+            include_archived: params[:include_archived] == "true",
+            default_discovery_start: 0
+          )
         end
 
         def project_stats_query
