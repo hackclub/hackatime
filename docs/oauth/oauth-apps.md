@@ -207,6 +207,11 @@ Returns the user's projects with time totals.
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `include_archived` | `false` | Set to `true` to include archived projects |
+| `projects` | all | Comma-separated list of project names |
+| `since` | all time | Only list projects with a heartbeat at or after this time (ISO 8601) |
+| `until` | now | Only list projects with a heartbeat at or before this time (ISO 8601). `until_date` is an alias |
+| `start` | all time | Count totals from this time (ISO 8601). `start_date` is an alias |
+| `end` | now | Count totals up to this time (ISO 8601). `end_date` is an alias |
 
 **Response:**
 
