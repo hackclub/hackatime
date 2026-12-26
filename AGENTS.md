@@ -86,6 +86,8 @@ Before marking any task complete, you MUST check `config/ci.rb` and manually run
 
 Skip running checks which aren't relevant to your changes. However, at the very end of feature development, recommend the user to run all checks. If they say yes, run `docker compose exec web bin/ci` to run them all.
 
+CI runs on [Depot CI](https://depot.dev/docs/ci/overview), not GitHub Actions. Workflows live in `.depot/workflows/`; do not add them to `.github/workflows/`. With the Depot CLI installed, `depot ci run --workflow .depot/workflows/ci.yml --job test` runs a job against your local changes without pushing. CI secrets are managed with `depot ci secrets`, not GitHub.
+
 ## API Documentation
 
 - **Specs**: All new API endpoints MUST include Rswag specs in `spec/requests/api/...`.
