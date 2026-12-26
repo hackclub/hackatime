@@ -145,6 +145,8 @@ jobs:
   publish_image:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: depot-ubuntu-24.04
+    # GHCR_TOKEN is only available to production jobs on main.
+    environment: production
     permissions:
       contents: read
 
