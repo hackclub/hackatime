@@ -4,6 +4,7 @@ class AdminApiKeyExpiryNoticeJobTest < ActiveSupport::TestCase
   include ActionMailer::TestHelper
 
   test "emails each admin once about all of their expiring keys" do
+    travel_to Time.utc(2026, 12, 1, 12)
     admin = create(:user, :admin, timezone: "America/New_York")
     create(:email_address, user: admin, email: "admin@example.com")
     expires_at = Time.utc(2026, 12, 26, 3, 30)
