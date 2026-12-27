@@ -6,7 +6,7 @@ updates:
     interval: daily
   open-pull-requests-limit: 10
 - package-ecosystem: github-actions
-  directory: "/"
+  directory: "/.depot/workflows"
   schedule:
     interval: daily
   open-pull-requests-limit: 10
