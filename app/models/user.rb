@@ -337,7 +337,8 @@ class User < ApplicationRecord
   enum :hackatime_extension_text_type, {
     simple_text: 0,
     clock_emoji: 1,
-    compliment_text: 2
+    compliment_text: 2,
+    simple_text_blank_when_idle: 3
   }
 
   after_update_commit :invalidate_activity_graph_cache, if: :saved_change_to_timezone?
@@ -356,8 +357,8 @@ class User < ApplicationRecord
 
   def format_extension_text(duration)
     case hackatime_extension_text_type
-    when "simple_text"
-      return "Start coding!" if duration.zero?
+    when "simple_text", "simple_text_blank_when_idle"
+      return (simple_text_blank_when_idle? ? "" : "Start coding!") if duration.zero?
       ::ApplicationController.helpers.short_time_simple(duration)
     when "clock_emoji"
       ::ApplicationController.helpers.time_in_emoji(duration)

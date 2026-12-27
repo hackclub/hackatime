@@ -13,7 +13,9 @@ module SettingsSystemTestHelpers
   end
 
   def choose_select_option(select_id, option_text)
-    find("##{select_id}").click
+    trigger = find("##{select_id}")
+    trigger.click
+    trigger.click unless has_selector?("[role='option']", text: option_text, exact_text: true, wait: 2)
     find("[role='option']", text: option_text, exact_text: true).click
   end
 end
