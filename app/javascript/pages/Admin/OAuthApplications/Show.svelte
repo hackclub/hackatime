@@ -16,6 +16,7 @@
     scopes: string[];
     redirect_uris: string[];
     created_at: string;
+    owned_by_current_user: boolean;
     owner: {
       id: number;
       display_name: string;
@@ -28,7 +29,7 @@
     secret,
   }: { application: Application; secret: string | null } = $props();
   const action =
-    "w-full inline-flex items-center justify-center gap-2 px-4 py-2 text-on-primary font-medium rounded transition-colors duration-200";
+    "w-full inline-flex cursor-pointer items-center justify-center gap-2 px-4 py-2 text-on-primary font-medium rounded transition-colors duration-200 hover:opacity-90";
 </script>
 
 <svelte:head><title>{application.name} · Admin | Hackatime</title></svelte:head>
@@ -39,6 +40,9 @@
       {#if application.verified}<span
           class="inline-flex items-center gap-1 px-3 py-1 bg-green/20 text-green border border-green/30 rounded text-sm ml-2 align-middle"
           ><PageIcon name="check" class="w-4 h-4" /> Verified</span
+        >{:else}<span
+          class="inline-flex items-center gap-1 px-3 py-1 bg-yellow/20 text-yellow border border-yellow/30 rounded text-sm ml-2 align-middle"
+          ><PageIcon name="warning" class="w-4 h-4" /> Unverified</span
         >{/if}
     </h1>
     <p class="text-secondary text-lg">Admin view of OAuth application</p>
@@ -182,14 +186,14 @@
       <Button
         unstyled
         href={adminOauthApplications.edit.path({ id: application.id })}
-        class={`${action} bg-primary hover:opacity-90`}
+        class={`${action} bg-primary`}
         ><PageIcon name="edit" class="h-5 w-5" /> Edit Application</Button
-      ><Button
-        unstyled
-        href={doorkeeperApplications.show.path({ id: application.id })}
-        class="inline-flex w-full items-center justify-center gap-2 rounded border border-primary px-4 py-2 font-medium text-primary transition-colors duration-200 hover:bg-primary/75"
-        ><PageIcon name="eye" class="h-5 w-5" /> View as Owner</Button
-      ><Link
+      >{#if application.owned_by_current_user}<Button
+          unstyled
+          href={doorkeeperApplications.show.path({ id: application.id })}
+          class="inline-flex w-full items-center justify-center gap-2 rounded border border-primary px-4 py-2 font-medium text-primary transition-colors duration-200 hover:bg-primary/10"
+          ><PageIcon name="eye" class="h-5 w-5" /> View as Owner</Button
+        >{/if}<Link
         href={adminOauthApplications.index.path()}
         class="inline-flex w-full items-center justify-center gap-2 rounded border border-darkless px-4 py-2 font-medium text-surface-content transition-colors duration-200 hover:bg-darkless"
         ><PageIcon name="arrow-left" class="h-5 w-5" /> Back to All Applications</Link
