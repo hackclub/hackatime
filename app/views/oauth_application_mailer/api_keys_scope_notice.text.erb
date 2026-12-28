@@ -1,0 +1,20 @@
+Hackatime: <%= "Reminder: " if @final %>Reading API keys now needs staff approval
+===================================================
+
+Hi <%= @user.display_name %>,
+
+OAuth apps now need the api_keys scope to read a user's API key from /api/v1/authenticated/api_keys, and Hackatime staff have to approve that scope for each app. <%= @applications.size == 1 ? "This app" : "These apps" %> can keep reading API keys without it until <%= @ends_at.strftime("%-d %B %Y at %H:%M %Z") %>:
+
+<% @applications.each do |application| -%>
+- <%= application.name %>
+<% end -%>
+
+If your app reads API keys, before then:
+
+1. Ask for the api_keys scope in #hackatime-help (https://hackclub.slack.com/archives/C07MQ845X1F) and say what your app needs the key for.
+2. Once it's approved, add api_keys to the scope in your authorization URL.
+3. Have your users authorize your app again, because the tokens they already have don't include the new scope.
+
+If your app doesn't read API keys, you don't need to do anything.
+
+<%= oauth_applications_url %>

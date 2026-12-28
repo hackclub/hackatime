@@ -5,6 +5,7 @@ module CustomDoorkeeper
     layout "inertia"
 
     before_action :ensure_admin_scope_allowed!, only: %i[new create]
+    before_action :ensure_api_keys_scope_allowed!, only: %i[new create]
 
     def new
       if pre_auth.authorizable?
@@ -61,6 +62,19 @@ module CustomDoorkeeper
 
       render_oauth_error(
         "Only admins can authorize applications that request the admin scope.",
+        status: :forbidden
+      )
+    end
+
+    # Apps without configured scopes may request any server scope, so this is
+    # checked here rather than left to Doorkeeper.
+    def ensure_api_keys_scope_allowed!
+      return unless pre_auth.authorizable?
+      return unless pre_auth.scopes.include?(OauthApplication::API_KEYS_SCOPE)
+      return if pre_auth.client.application.api_keys_scope?
+
+      render_oauth_error(
+        "Only applications approved by Hackatime staff can request the api_keys scope.",
         status: :forbidden
       )
     end

@@ -141,14 +141,14 @@ module Doorkeeper
 
     def normalize_scopes(raw)
       scopes = Array(raw).compact_blank.map(&:to_s)
-      return scopes if can_assign_admin_scope?
+      return scopes if can_assign_staff_scopes?
 
-      scopes.delete(OauthApplication::ADMIN_SCOPE)
-      scopes |= [ OauthApplication::ADMIN_SCOPE ] if action_name == "update" && @application&.admin_scope?
-      scopes
+      # Owners can't add staff scopes, but keep the ones staff already gave the app.
+      kept = action_name == "update" ? @application.scopes.to_a.map(&:to_s) & OauthApplication::STAFF_SCOPES : []
+      (scopes - OauthApplication::STAFF_SCOPES) | kept
     end
 
-    def can_assign_admin_scope? = current_user&.admin_level.in?(AuthHelpers::ADMIN_LEVELS)
+    def can_assign_staff_scopes? = current_user&.admin_level.in?(AuthHelpers::ADMIN_LEVELS)
 
     def i18n_scope(action) = %i[doorkeeper flash applications] << action
 
@@ -243,7 +243,7 @@ module Doorkeeper
     def all_scope_options
       default_scopes = Doorkeeper.configuration.default_scopes.to_a.map(&:to_s)
       optional_scopes = Doorkeeper.configuration.optional_scopes.to_a.map(&:to_s)
-      optional_scopes -= [ OauthApplication::ADMIN_SCOPE ] unless can_assign_admin_scope?
+      optional_scopes -= OauthApplication::STAFF_SCOPES unless can_assign_staff_scopes?
 
       (default_scopes + optional_scopes).uniq.map { |scope|
         { value: scope,

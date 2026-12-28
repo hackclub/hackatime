@@ -325,14 +325,29 @@ class Doorkeeper::ApplicationsControllerTest < ActionDispatch::IntegrationTest
     assert_includes scope_option_values, "admin"
   end
 
-  test "non-admin cannot create application with admin scope" do
+  test "non-admin cannot create application with staff scopes" do
     sign_in_as(create(:user))
+    get new_oauth_application_path
+    assert_not_includes scope_option_values, "api_keys"
+
     post oauth_applications_path, params: {
-      doorkeeper_application: valid_application_form_params(name: "Sneaky").merge(scopes: %w[profile admin])
+      doorkeeper_application: valid_application_form_params(name: "Sneaky").merge(scopes: %w[profile admin api_keys])
     }
     app = OauthApplication.order(:created_at).last
     assert_equal "Sneaky", app.name
-    assert_not_includes app.scopes.to_a, "admin"
+    assert_equal %w[profile], app.scopes.to_a
+  end
+
+  test "owner keeps an approved api_keys scope when editing without adding admin" do
+    user = create(:user)
+    application = create(:oauth_application, owner: user, scopes: "profile api_keys")
+
+    sign_in_as(user)
+    patch oauth_application_path(application), params: {
+      doorkeeper_application: valid_application_form_params(name: "Renamed").merge(scopes: %w[read admin])
+    }
+
+    assert_equal %w[read api_keys], application.reload.scopes.to_a
   end
 
   test "admin can create confidential application with admin scope" do
