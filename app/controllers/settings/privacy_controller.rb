@@ -26,6 +26,10 @@ class Settings::PrivacyController < Settings::BaseController
 
   def page_props
     authorized_at = Doorkeeper::AccessToken.active_for(@user).group(:application_id).minimum(:created_at)
+    # An app that revoked its own tokens still holds the key it was issued, so
+    # it stays listed until the user removes it.
+    key_issued_at = @user.api_keys.where.not(oauth_application_id: nil).group(:oauth_application_id).minimum(:created_at)
+    connected_at = key_issued_at.merge(authorized_at) { |_id, issued, authorized| [ issued, authorized ].min }
 
     { user: {
         allow_public_stats_lookup: @user.allow_public_stats_lookup,
@@ -33,9 +37,9 @@ class Settings::PrivacyController < Settings::BaseController
         can_request_deletion: @user.can_request_deletion?
       },
       rotated_api_key: flash[:rotated_api_key],
-      authorized_applications: OauthApplication.authorized_for(@user).map { |application|
+      authorized_applications: OauthApplication.where(id: connected_at.keys).order(:name).map { |application|
         { id: application.id, name: application.name,
-          authorized_at: "#{helpers.time_ago_in_words(authorized_at.fetch(application.id))} ago" }
+          authorized_at: "#{helpers.time_ago_in_words(connected_at.fetch(application.id))} ago" }
       },
       deletion_reason_details_max_length: DeletionRequest::MAX_REASON_DETAILS_LENGTH }
   end

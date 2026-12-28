@@ -93,12 +93,15 @@ class UserTest < ActiveSupport::TestCase
     user = create(:user, slack_uid: "U#{SecureRandom.hex(8)}")
     create(:api_key, user: user, name: "Original key")
     original_token = user.api_keys.first.token
+    app_key = ApiKey.issue_for!(user, create(:oauth_application))
 
     new_api_key = user.rotate_api_keys!
 
     assert_equal user.id, new_api_key.user_id
     assert_equal "Hackatime key", new_api_key.name
     assert_nil ApiKey.find_by(token: original_token)
+    # Connected apps keep the keys they were issued.
+    assert ApiKey.exists?(app_key.id)
   end
 
   test "rotate_api_keys! creates a key when none exists" do

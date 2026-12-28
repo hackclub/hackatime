@@ -50,7 +50,7 @@ A user's API key can send and read all of their coding activity, so **the `api_k
 
 Once staff add the scope to your app, include `api_keys` in the `scope` parameter of your authorization URL. Tokens your users already have don't gain the new scope, so they need to authorize your app again.
 
-Apps created before the `api_keys` scope existed can keep reading API keys without it **until 31 January 2027**. After that, they need the scope like every other app.
+Apps created before the `api_keys` scope existed can keep reading API keys without it **until 31 January 2027**. After that, they need the scope like every other app. If nobody but the app's owner had authorized it by 28 December 2026, only the owner keeps this access, and everyone else needs the scope straight away.
 
 ## Authorization flow
 
@@ -268,7 +268,7 @@ If the user has no heartbeats (excluding setup test entries), the endpoint retur
 
 **Required scope:** `api_keys`, which [needs staff approval](#api-keys-scope-restrictions)
 
-Returns the user's Hackatime API key (creates one if none exists).
+Returns a Hackatime API key that belongs to the user and was issued to your app. It works like the user's own key, but each app gets a separate one, so calling again returns the same key. The key stops working when the user removes your app in their settings, or when Hackatime staff revoke the keys issued to your app.
 
 **Response:**
 

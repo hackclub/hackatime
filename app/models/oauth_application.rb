@@ -5,6 +5,16 @@ class OauthApplication < Doorkeeper::Application
   STAFF_SCOPES = [ ADMIN_SCOPE, API_KEYS_SCOPE ].freeze
 
   belongs_to :owner, polymorphic: true, optional: true
+  # Without this, api_keys.delete_all would turn them into the users' own keys.
+  has_many :api_keys, dependent: :delete_all
+
+  # A user who removes an app also loses the API key it was issued.
+  def self.revoke_tokens_and_grants_for(id, resource_owner)
+    transaction do
+      super
+      ApiKey.where(oauth_application_id: id, user_id: resource_owner.id).delete_all
+    end
+  end
 
   scope :verified, -> { where(verified: true) }
   scope :unverified, -> { where(verified: false) }
@@ -19,8 +29,13 @@ class OauthApplication < Doorkeeper::Application
   def admin_scope? = scopes.to_a.include?(ADMIN_SCOPE)
   def api_keys_scope? = scopes.to_a.include?(API_KEYS_SCOPE)
 
-  # Apps created before the api_keys scope existed can read API keys without it until then.
-  def legacy_api_keys_access? = legacy_api_keys_access_until&.future? || false
+  # Apps created before the api_keys scope existed can read API keys without it
+  # until then. Apps only their owner had authorized keep that for the owner alone.
+  def legacy_api_keys_access?(token)
+    return false unless legacy_api_keys_access_until&.future?
+
+    !legacy_api_keys_owner_only? || (owner_type == "User" && owner_id == token.resource_owner_id)
+  end
 
   private
 
