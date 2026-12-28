@@ -336,6 +336,12 @@ class Doorkeeper::ApplicationsControllerTest < ActionDispatch::IntegrationTest
     app = OauthApplication.order(:created_at).last
     assert_equal "Sneaky", app.name
     assert_equal %w[profile], app.scopes.to_a
+
+    # Several scopes in one entry are filtered too.
+    post oauth_applications_path, params: {
+      doorkeeper_application: valid_application_form_params(name: "Sneakier").merge(scopes: [ "profile api_keys", "admin read" ])
+    }
+    assert_equal %w[profile read], OauthApplication.order(:created_at).last.scopes.to_a
   end
 
   test "owner keeps an approved api_keys scope when editing without adding admin" do
@@ -344,7 +350,7 @@ class Doorkeeper::ApplicationsControllerTest < ActionDispatch::IntegrationTest
 
     sign_in_as(user)
     patch oauth_application_path(application), params: {
-      doorkeeper_application: valid_application_form_params(name: "Renamed").merge(scopes: %w[read admin])
+      doorkeeper_application: valid_application_form_params(name: "Renamed").merge(scopes: [ "read admin" ])
     }
 
     assert_equal %w[read api_keys], application.reload.scopes.to_a

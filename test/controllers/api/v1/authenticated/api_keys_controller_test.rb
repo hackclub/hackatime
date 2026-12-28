@@ -20,9 +20,20 @@ class Api::V1::Authenticated::ApiKeysControllerTest < ActionDispatch::Integratio
     application = create(:oauth_application, legacy_api_keys_access_until: Time.utc(2027, 1, 31))
     headers = bearer_header(create_token(application, user, "profile"))
 
+    approved = create(:oauth_application, scopes: "api_keys", legacy_api_keys_access_until: Time.utc(2027, 1, 31))
+    read_only = create(:oauth_application, legacy_api_keys_access_until: Time.utc(2027, 1, 31))
+
     travel_to Time.utc(2027, 1, 30, 23, 59) do
       get "/api/v1/authenticated/api_keys", headers: headers
       assert_response :success
+
+      # An approved old app's api_keys-only token works before the cutoff too.
+      get "/api/v1/authenticated/api_keys", headers: bearer_header(create_token(approved, user, "api_keys"))
+      assert_response :success
+
+      # Old access never covered tokens without the default scope.
+      get "/api/v1/authenticated/api_keys", headers: bearer_header(create_token(read_only, user, "read"))
+      assert_response :forbidden
     end
 
     travel_to Time.utc(2027, 1, 31, 0, 1) do

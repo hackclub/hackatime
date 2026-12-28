@@ -140,7 +140,8 @@ module Doorkeeper
     end
 
     def normalize_scopes(raw)
-      scopes = Array(raw).compact_blank.map(&:to_s)
+      # One entry can hold several space-separated scopes.
+      scopes = Array(raw).flat_map { |entry| entry.to_s.split }.uniq
       return scopes if can_assign_staff_scopes?
 
       # Owners can't add staff scopes, but keep the ones staff already gave the app.
