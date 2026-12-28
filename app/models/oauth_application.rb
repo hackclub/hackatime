@@ -5,6 +5,16 @@ class OauthApplication < Doorkeeper::Application
   STAFF_SCOPES = [ ADMIN_SCOPE, API_KEYS_SCOPE ].freeze
 
   belongs_to :owner, polymorphic: true, optional: true
+  # Without this, api_keys.delete_all would turn them into the users' own keys.
+  has_many :api_keys, dependent: :delete_all
+
+  # A user who removes an app also loses the API key it was issued.
+  def self.revoke_tokens_and_grants_for(id, resource_owner)
+    transaction do
+      super
+      ApiKey.where(oauth_application_id: id, user_id: resource_owner.id).delete_all
+    end
+  end
 
   scope :verified, -> { where(verified: true) }
   scope :unverified, -> { where(verified: false) }

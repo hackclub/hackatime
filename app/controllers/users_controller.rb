@@ -66,7 +66,7 @@ class UsersController < InertiaController
   def current_theme_color = User.theme_metadata(SETUP_THEME).fetch(:theme_color, "#aa586f")
 
   def ensure_api_key
-    current_user&.api_keys&.last || current_user.api_keys.create!(name: "Wakatime API Key")
+    current_user&.api_keys&.personal&.last || current_user.api_keys.create!(name: "Wakatime API Key")
   end
 
   def ensure_current_user_for_setup

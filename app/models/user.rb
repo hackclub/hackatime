@@ -415,7 +415,8 @@ class User < ApplicationRecord
   def create_email_signin_token(continue_param: nil) = sign_in_tokens.create!(auth_type: :email, continue_param: continue_param)
 
   def rotate_api_keys!
-    api_keys.transaction { api_keys.destroy_all; api_keys.create!(name: "Hackatime key") }
+    # Keys issued to OAuth apps stay, so connected apps keep working.
+    api_keys.transaction { api_keys.personal.destroy_all; api_keys.create!(name: "Hackatime key") }
   end
 
   def rotate_single_api_key!(api_key)

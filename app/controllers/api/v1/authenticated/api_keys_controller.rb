@@ -20,7 +20,7 @@ module Api
         end
 
         def api_key
-          @api_key ||= current_user.api_keys.first || current_user.api_keys.create!
+          @api_key ||= ApiKey.issue_for!(current_user, doorkeeper_token.application)
         end
       end
     end

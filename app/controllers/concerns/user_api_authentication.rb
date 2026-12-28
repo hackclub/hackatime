@@ -14,7 +14,9 @@ module UserApiAuthentication
     )
 
     normalized_api_key_token = normalize_api_token(api_key_token)
-    user = ApiKey.find_by(token: normalized_api_key_token)&.user if normalized_api_key_token.present?
+    api_key = ApiKey.find_by(token: normalized_api_key_token) if normalized_api_key_token.present?
+    api_key&.record_usage
+    user = api_key&.user
     user ||= oauth_user_from_token(authorization_token, oauth_scopes) if oauth_scopes && bearer_scheme?(scheme)
     return if user&.api_access_restricted? && !allow_restricted
 
