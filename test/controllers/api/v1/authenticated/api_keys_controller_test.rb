@@ -115,6 +115,21 @@ class Api::V1::Authenticated::ApiKeysControllerTest < ActionDispatch::Integratio
     end
   end
 
+  test "an app that revokes its own token stays listed until the user removes it" do
+    user = create(:user, :with_email)
+    application = create(:oauth_application, scopes: "profile api_keys")
+    token = create_token(application, user, "api_keys")
+    key = fetch_key(bearer_header(token))
+    token.revoke
+
+    sign_in_as(user)
+    get "/my/settings/privacy"
+    assert_equal [ application.id ], inertia.props[:authorized_applications].map { |app| app[:id] }
+
+    delete "/my/settings/privacy/authorized_applications/#{application.id}"
+    assert_not ApiKey.exists?(token: key)
+  end
+
   test "an app only its owner had authorized keeps old access for the owner alone" do
     owner = create(:user)
     application = create(:oauth_application, owner:, legacy_api_keys_access_until: Time.utc(2027, 1, 31),
