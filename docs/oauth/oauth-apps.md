@@ -50,7 +50,7 @@ A user's API key can send and read all of their coding activity, so **the `api_k
 
 Once staff add the scope to your app, include `api_keys` in the `scope` parameter of your authorization URL. Tokens your users already have don't gain the new scope, so they need to authorize your app again.
 
-Apps created before the `api_keys` scope existed can keep reading API keys without it **until 31 January 2027**. After that, they need the scope like every other app.
+Apps created before the `api_keys` scope existed can keep reading API keys without it **until 31 January 2027**, but only for users who authorized them before 28 December 2026. Once staff approve such an app, it can read keys for new users as well until that date. After that, every app needs the scope.
 
 ## Authorization flow
 

@@ -17,22 +17,29 @@ class Api::V1::Authenticated::ApiKeysControllerTest < ActionDispatch::Integratio
 
   test "apps from before the scope read keys without it until their access ends" do
     user = create(:user)
+    before_notice = Time.utc(2026, 12, 1)
+    after_notice = Time.utc(2026, 12, 29)
     application = create(:oauth_application, legacy_api_keys_access_until: Time.utc(2027, 1, 31))
-    headers = bearer_header(create_token(application, user, "profile"))
+    headers = bearer_header(create_token(application, user, "profile", created_at: before_notice))
 
-    approved = create(:oauth_application, scopes: "api_keys", legacy_api_keys_access_until: Time.utc(2027, 1, 31))
-    read_only = create(:oauth_application, legacy_api_keys_access_until: Time.utc(2027, 1, 31))
+    approved = create(:oauth_application, scopes: "profile api_keys", legacy_api_keys_access_until: Time.utc(2027, 1, 31))
 
     travel_to Time.utc(2027, 1, 30, 23, 59) do
       get "/api/v1/authenticated/api_keys", headers: headers
       assert_response :success
 
-      # An approved old app's api_keys-only token works before the cutoff too.
-      get "/api/v1/authenticated/api_keys", headers: bearer_header(create_token(approved, user, "api_keys"))
+      # Owners were told about the scope, so a sign-in after that can't collect keys.
+      get "/api/v1/authenticated/api_keys", headers: bearer_header(create_token(application, user, "profile", created_at: after_notice))
+      assert_response :forbidden
+
+      # Approved apps keep working for new sign-ins until their clients request the scope.
+      get "/api/v1/authenticated/api_keys", headers: bearer_header(create_token(approved, user, "profile", created_at: after_notice))
+      assert_response :success
+      get "/api/v1/authenticated/api_keys", headers: bearer_header(create_token(approved, user, "api_keys", created_at: after_notice))
       assert_response :success
 
       # Old access never covered tokens without the default scope.
-      get "/api/v1/authenticated/api_keys", headers: bearer_header(create_token(read_only, user, "read"))
+      get "/api/v1/authenticated/api_keys", headers: bearer_header(create_token(application, user, "read", created_at: before_notice))
       assert_response :forbidden
     end
 
@@ -48,8 +55,8 @@ class Api::V1::Authenticated::ApiKeysControllerTest < ActionDispatch::Integratio
 
   private
 
-  def create_token(application, user, scopes)
-    create(:oauth_access_token, application:, resource_owner_id: user.id, scopes:)
+  def create_token(application, user, scopes, **attributes)
+    create(:oauth_access_token, application:, resource_owner_id: user.id, scopes:, **attributes)
   end
 
   def bearer_header(access_token)

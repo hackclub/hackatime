@@ -3,7 +3,7 @@ Hackatime: <%= "Reminder: " if @final %>Reading API keys now needs staff approva
 
 Hi <%= @user.display_name %>,
 
-OAuth apps now need the api_keys scope to read a user's API key from /api/v1/authenticated/api_keys, and Hackatime staff have to approve that scope for each app. <%= @applications.size == 1 ? "This app" : "These apps" %> can keep reading API keys without it until <%= @ends_at.strftime("%-d %B %Y at %H:%M %Z") %>:
+OAuth apps now need the api_keys scope to read a user's API key from /api/v1/authenticated/api_keys, and Hackatime staff have to approve that scope for each app. <%= @applications.size == 1 ? "This app" : "These apps" %> can keep reading the API keys of users who authorized them before 28 December 2026, without the scope, until <%= @ends_at.strftime("%-d %B %Y at %H:%M %Z") %>:
 
 <% @applications.each do |application| -%>
 - <%= application.name %>

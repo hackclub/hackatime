@@ -3,7 +3,7 @@
 </h1>
 <p class="text-base leading-relaxed text-gray-700 mt-4 mb-0">
   Hi <%= @user.display_name %>, OAuth apps now need the <code>api_keys</code> scope to read a user's API key from <code>/api/v1/authenticated/api_keys</code>, and Hackatime staff have to approve that scope for each app.
-  <%= @applications.size == 1 ? "This app" : "These apps" %> can keep reading API keys without it until <strong><%= @ends_at.strftime("%-d %B %Y at %H:%M %Z") %></strong>:
+  <%= @applications.size == 1 ? "This app" : "These apps" %> can keep reading the API keys of users who authorized them before 28 December 2026, without the scope, until <strong><%= @ends_at.strftime("%-d %B %Y at %H:%M %Z") %></strong>:
 </p>
 <ul class="text-base leading-relaxed text-gray-700 mt-4 mb-0">
   <% @applications.each do |application| %>

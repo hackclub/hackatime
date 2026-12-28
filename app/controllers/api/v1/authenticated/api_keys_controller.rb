@@ -15,7 +15,7 @@ module Api
           # A token needs any one of these. Apps from before the scope keep their
           # old access, which any default-scope token had.
           scopes = [ OauthApplication::API_KEYS_SCOPE ]
-          scopes += Doorkeeper.config.default_scopes.to_a if doorkeeper_token&.application&.legacy_api_keys_access?
+          scopes += Doorkeeper.config.default_scopes.to_a if doorkeeper_token&.application&.legacy_api_keys_access?(doorkeeper_token)
           doorkeeper_authorize!(*scopes)
         end
 

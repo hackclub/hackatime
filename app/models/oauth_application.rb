@@ -19,8 +19,18 @@ class OauthApplication < Doorkeeper::Application
   def admin_scope? = scopes.to_a.include?(ADMIN_SCOPE)
   def api_keys_scope? = scopes.to_a.include?(API_KEYS_SCOPE)
 
-  # Apps created before the api_keys scope existed can read API keys without it until then.
-  def legacy_api_keys_access? = legacy_api_keys_access_until&.future? || false
+  # Owners were told about the api_keys scope from this point, so tokens issued
+  # after it get no grace period unless staff have approved the app.
+  API_KEYS_SCOPE_ANNOUNCED_AT = Time.utc(2026, 12, 28, 13, 40)
+
+  # Apps created before the api_keys scope existed can read API keys with an
+  # older token until their access ends. Approved apps can use newer tokens too,
+  # so they keep working while their clients start requesting the scope.
+  def legacy_api_keys_access?(token)
+    return false unless legacy_api_keys_access_until&.future?
+
+    api_keys_scope? || token.created_at < API_KEYS_SCOPE_ANNOUNCED_AT
+  end
 
   private
 

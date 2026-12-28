@@ -247,7 +247,7 @@ RSpec.describe 'Api::V1::Authenticated', type: :request do
     get('Get API keys') do
       tags 'OAuth2-specific'
       description 'Returns the API keys for the authenticated user. Requires an OAuth2 access token with the `api_keys` scope in the Bearer header, which Hackatime staff must approve for the app. ' \
-        'Apps created before the scope existed can call it without the scope until 31 January 2027. Warning: This returns sensitive information.'
+        'Apps created before the scope existed can call it without the scope until 31 January 2027, with tokens issued before 28 December 2026 or once staff approve the app. Warning: This returns sensitive information.'
       security [ { Bearer: [] } ]
       produces 'application/json'
 
