@@ -160,3 +160,4 @@ en:
       profile: Access your basic profile info (user ID, emails, Slack ID, GitHub username)
       read: View your coding activity, heartbeats and stats
       admin: Access the Admin API on your behalf (user management, trust actions, heartbeats, and other internal tools)
+      api_keys: Read your Hackatime API key, which can send and read all of your coding activity as you

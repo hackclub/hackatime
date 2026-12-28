@@ -10,6 +10,7 @@
     ExclamationTriangle,
     Eye,
     Icon,
+    Key,
     ShieldCheck,
     User,
     type IconSource,
@@ -57,6 +58,7 @@
     profile: User,
     read: Eye,
     admin: ExclamationTriangle,
+    api_keys: Key,
   };
 
   const redirectTarget = $derived.by(() => {
@@ -176,7 +178,9 @@
                       ? "Coding activity"
                       : scope.name === "admin"
                         ? "Administrative access"
-                        : scope.name}
+                        : scope.name === "api_keys"
+                          ? "Your API key"
+                          : scope.name}
                 </p>
                 <p class="mt-0.5 text-pretty text-xs leading-normal text-muted">
                   {scope.description}
