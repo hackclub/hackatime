@@ -345,7 +345,8 @@ class User < ApplicationRecord
 
   def flipper_id = "User;#{id}"
   def active_heartbeat_import_run? = heartbeat_import_runs.active_imports.exists?
-  def activity_graph_cache_key(timezone = self.timezone) = "user_#{id}_daily_durations_#{timezone}_#{heartbeat_cache_version}"
+  def dashboard_rollup_cache_version = self.class.where(id: id).pick(:dashboard_rollup_generation).to_i
+  def activity_graph_cache_key(timezone = self.timezone) = "user_#{id}_daily_durations_#{timezone}_#{heartbeat_cache_version}_#{dashboard_rollup_cache_version}"
 
   # Include in the cache key of any per-user data derived from heartbeats.
   def heartbeat_cache_version = @heartbeat_cache_version ||= HeartbeatExclusion.cache_versions([ id ]).fetch(id)

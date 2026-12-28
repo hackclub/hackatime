@@ -11,7 +11,7 @@ module DateParsing
   def parse_default_time_range
     start_ts = parse_ts(params[:start_date], :start_date, :start, default: 10.years.ago.utc.to_i)
     return nil if performed?
-    end_ts = parse_ts(params[:end_date], :end_date, :end, default: Date.current.end_of_day.utc.to_i)
+    end_ts = parse_ts(params[:end_date], :end_date, :end, default: Date.current.end_of_day.utc.to_f)
     return nil if performed?
     start_ts..end_ts
   end
@@ -44,7 +44,7 @@ module DateParsing
     else
       begin
         d = Date.parse(value)
-        return boundary == :end ? d.end_of_day.to_i : d.beginning_of_day.to_i
+        return boundary == :end ? d.end_of_day.to_f : d.beginning_of_day.to_f
       rescue Date::Error, ArgumentError
       end
     end

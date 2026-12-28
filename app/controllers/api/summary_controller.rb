@@ -18,7 +18,7 @@ module Api
         allow_cache: true,
         limit: nil,
         start_date: date_range.begin.to_i,
-        end_date: date_range.end.to_i
+        end_date: (date_range.end + 1.second).to_i
       )
 
       wakatime_summary = service.generate_summary
@@ -26,7 +26,7 @@ module Api
       render json: {
         user_id: params[:user],
         from: Time.parse(wakatime_summary[:start]).iso8601,
-        to: Time.parse(wakatime_summary[:end]).iso8601,
+        to: date_range.end.to_i.then { |timestamp| Time.at(timestamp).utc.iso8601 },
         projects: (wakatime_summary[:projects] || []).map { |i| { key: i[:name].presence || "Other", total: i[:total_seconds] } },
         languages: (wakatime_summary[:languages] || []).map { |i| { key: i[:name].presence || "Other", total: i[:total_seconds] } },
         editors: wakatime_summary[:editors] || {},
@@ -65,9 +65,9 @@ module Api
         when "today" then now.beginning_of_day..now.end_of_day
         when "yesterday" then (now - 1.day).beginning_of_day..(now - 1.day).end_of_day
         when "week", "7_days" then now.beginning_of_week..now.end_of_week
-        when "last_7_days" then (now - 7.days).beginning_of_day..now.end_of_day
+        when "last_7_days" then (now - 6.days).beginning_of_day..now.end_of_day
         when "month", "30_days" then now.beginning_of_month..now.end_of_month
-        when "last_30_days" then (now - 30.days).beginning_of_day..now.end_of_day
+        when "last_30_days" then (now - 29.days).beginning_of_day..now.end_of_day
         when "6_months" then now.beginning_of_month - 5.months..now.end_of_month
         when "last_6_months" then (now - 6.months).beginning_of_day..now.end_of_day
         when "year", "12_months" then now.beginning_of_year..now.end_of_year

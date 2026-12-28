@@ -16,6 +16,26 @@ class HeartbeatTest < ActiveSupport::TestCase
     ActiveJob::Base.queue_adapter = @original_queue_adapter
   end
 
+  test "interleaved project streams can exceed the user's overall sequential duration" do
+    user = create(:user)
+    base = Time.utc(2026, 12, 28, 9).to_f
+    [ [ "alpha", 0 ], [ "beta", 30 ], [ "alpha", 60 ], [ "beta", 90 ] ].each do |project, offset|
+      create(:heartbeat, user:, time: base + offset, project:, category: "coding",
+        entity: "src/main.rb", type: "file", source_type: :test_entry)
+    end
+
+    scope = user.heartbeats
+    grouped_projects = scope.group(:project).duration_seconds
+    breakdown = scope.project_time_breakdown(%w[alpha beta])
+
+    assert_equal 90, scope.duration_seconds
+    assert_equal({ "alpha" => 60, "beta" => 60 }, grouped_projects)
+    assert_equal 60.0, breakdown.fetch("alpha").fetch(:total)
+    assert_equal 60.0, breakdown.fetch("beta").fetch(:total)
+    assert_equal 120, grouped_projects.values.sum
+    assert_operator grouped_projects.values.sum, :>, scope.duration_seconds
+  end
+
   test "project_time_breakdown gives each gap to the beat that opens it" do
     user = create(:user)
     t0 = Time.utc(2026, 3, 2, 12).to_f
@@ -38,6 +58,47 @@ class HeartbeatTest < ActiveSupport::TestCase
     assert_equal({ total: 650.0, ai: 180.0, clips: { "clip-1" => 220.0 } }, breakdown["app"])
     assert_nil breakdown["other"]
     assert_equal user.heartbeats.where(project: "app").duration_seconds, breakdown["app"][:total]
+  end
+
+  test "last 7 and 30 day filters include exactly their named number of calendar days" do
+    Time.use_zone("UTC") do
+      travel_to Time.utc(2026, 12, 27, 12) do
+        { last_7_days: 6, last_30_days: 29 }.each do |interval, days_before|
+          range = TimeRangeFilterable::RANGES.fetch(interval)[:calculate].call
+
+          assert_equal (Time.current - days_before.days).beginning_of_day, range.begin, interval
+          assert_equal Time.current.end_of_day, range.end, interval
+        end
+      end
+    end
+  end
+
+  test "custom date filters retain fractional timestamps at the end of the selected day" do
+    Time.use_zone("UTC") do
+      user = create(:user)
+      last_fractional_second = create(:heartbeat, user: user, time: Time.utc(2026, 12, 27, 23, 59, 59.5).to_f)
+      next_day = create(:heartbeat, user: user, time: Time.utc(2026, 12, 28, 0, 0, 0).to_f)
+
+      filtered = user.heartbeats.filter_by_time_range(:custom, "2026-12-27", "2026-12-27")
+
+      assert_includes filtered, last_fractional_second
+      assert_not_includes filtered, next_day
+    end
+  end
+
+  test "custom date filters use local calendar boundaries across daylight saving time" do
+    Time.use_zone("America/New_York") do
+      user = create(:user, timezone: "America/New_York")
+      last_fractional_second = create(:heartbeat, user: user,
+        time: Time.zone.parse("2026-03-08 23:59:59.5").to_f)
+      next_day = create(:heartbeat, user: user,
+        time: Time.zone.parse("2026-03-09 00:00:00").to_f)
+
+      filtered = user.heartbeats.filter_by_time_range(:custom, "2026-03-08", "2026-03-08")
+
+      assert_includes filtered, last_fractional_second
+      assert_not_includes filtered, next_day
+    end
   end
 
   test "home_folder_project_root finds projects named after a home folder" do
@@ -188,6 +249,50 @@ class HeartbeatTest < ActiveSupport::TestCase
     assert_not_includes buckets.keys, "Unknown"
     assert_not_includes buckets.keys, nil
     assert_not_includes buckets.keys, ""
+  end
+
+  test "identical timestamps preserve distinct heartbeats without adding duplicate duration" do
+    user = create(:user)
+    base = Time.utc(2026, 12, 27, 12).to_f
+    rows = [
+      [ "ruby", 0.0, 100 ],
+      [ "python", 0.0, 200 ],
+      [ "ruby", 0.5, 300 ],
+      [ "python", 1.0, 400 ]
+    ]
+    rows.each do |language, offset, output_tokens|
+      create(:heartbeat, user:, time: base + offset, language:, ai_output_tokens: output_tokens,
+        category: "ai coding", project: "same-time-events", source_type: :test_entry)
+    end
+
+    scope = user.heartbeats.where(project: "same-time-events")
+    buckets = Heartbeat.attributed_durations_by(scope, :language)
+    project_breakdown = user.heartbeats.project_time_breakdown([ "same-time-events" ])
+    project_total = scope.group(:project).duration_seconds.fetch("same-time-events")
+
+    assert_equal 4, scope.count
+    assert_equal [ 100, 200, 300, 400 ], scope.order(:time, :id).pluck(:ai_output_tokens)
+    assert_equal 1, scope.duration_seconds
+    assert_equal 1.0, project_breakdown.fetch("same-time-events").fetch(:total)
+    assert_equal scope.duration_seconds, project_total
+    assert_equal scope.duration_seconds, buckets.values.sum
+    assert_equal({ "python" => 1, "ruby" => 0 }, buckets)
+  end
+
+  test "attributed_durations_by rounds fractional buckets without exceeding the rounded total" do
+    user = create(:user)
+    base = Time.utc(2026, 12, 27, 12).to_f
+    [ [ "ruby", 0.0 ], [ "python", 0.6 ], [ "ruby", 1.2 ] ].each do |language, offset|
+      create(:heartbeat, user: user,
+        entity: "src/file.rb", type: "file", category: "coding", editor: "vscode",
+        language: language, time: base + offset, project: "fractional-attribution", source_type: :test_entry
+      )
+    end
+
+    scope = user.heartbeats.where(project: "fractional-attribution")
+    buckets = Heartbeat.attributed_durations_by(scope, :language)
+
+    assert_equal scope.duration_seconds, buckets.values.sum
   end
 
   test "attributed_durations_by excludes NULL/blank field values without inventing an Unknown bucket" do

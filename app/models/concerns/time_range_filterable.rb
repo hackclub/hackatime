@@ -16,7 +16,7 @@ module TimeRangeFilterable
     },
     last_7_days: {
       human_name: "Last 7 Days",
-      calculate: -> { (Time.current - 7.days).beginning_of_day..Time.current.end_of_day }
+      calculate: -> { (Time.current - 6.days).beginning_of_day..Time.current.end_of_day }
     },
     this_month: {
       human_name: "This Month",
@@ -24,7 +24,7 @@ module TimeRangeFilterable
     },
     last_30_days: {
       human_name: "Last 30 Days",
-      calculate: -> { (Time.current - 30.days).beginning_of_day..Time.current.end_of_day }
+      calculate: -> { (Time.current - 29.days).beginning_of_day..Time.current.end_of_day }
     },
     this_year: {
       human_name: "This Year",
@@ -72,9 +72,13 @@ module TimeRangeFilterable
     def filter_by_time_range(interval, from = nil, to = nil)
       interval = interval&.to_sym
       if interval == :custom
-        from_time = from.present? ? Time.zone.parse(from).beginning_of_day.to_i : 0
-        to_time = to.present? ? Time.zone.parse(to).end_of_day.to_i : 253402300799
-        where(time: from_time..to_time)
+        from_time = from.present? ? Time.zone.parse(from).beginning_of_day.to_f : 0
+        if to.present?
+          to_time = (Time.zone.parse(to).beginning_of_day + 1.day).to_f
+          where(time: from_time...to_time)
+        else
+          where(time: from_time..253402300799)
+        end
       elsif RANGES.key?(interval)
         public_send(interval)
       else

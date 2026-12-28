@@ -9,7 +9,7 @@ module Api
           end_date = params[:end_date]&.to_date || Date.current
 
           total_seconds = current_user.heartbeats
-                                      .where(time: start_date.beginning_of_day.to_i..end_date.end_of_day.to_i)
+                                      .where("time >= ? AND time < ?", start_date.beginning_of_day.to_i, (end_date + 1.day).beginning_of_day.to_i)
                                       .duration_seconds
 
           render json: {

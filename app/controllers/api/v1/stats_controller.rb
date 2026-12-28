@@ -33,7 +33,7 @@ class Api::V1::StatsController < ApplicationController
     # Used by the github stats page feature
     start_date = parse_datetime_param(:start_date, default: 10.years.ago)
     return if performed?
-    end_date = parse_datetime_param(:end_date, default: Date.today.end_of_day)
+    end_date = parse_datetime_param(:end_date, default: Time.current.tomorrow.beginning_of_day)
     return if performed?
 
     # /api/v1/users/current/stats?filter_by_project=harbor,high-seas
@@ -115,10 +115,15 @@ class Api::V1::StatsController < ApplicationController
   def user_spans
     start_date = parse_datetime_param(:start_date, default: 10.years.ago)
     return if performed?
-    end_date = parse_datetime_param(:end_date, default: Date.today.end_of_day)
+    end_date_is_default = params[:end_date].blank?
+    end_date = parse_datetime_param(:end_date, default: Time.current.tomorrow.beginning_of_day)
     return if performed?
 
-    heartbeats = @user.heartbeats.where(time: start_date.to_f..end_date.to_f)
+    heartbeats = if end_date_is_default
+      @user.heartbeats.where("time >= ? AND time < ?", start_date.to_f, end_date.to_f)
+    else
+      @user.heartbeats.where(time: start_date.to_f..end_date.to_f)
+    end
     heartbeats = heartbeats.where(project: params[:project]) if params[:project].present?
     heartbeats = heartbeats.where(project: params[:filter_by_project].split(",")) if params[:project].blank? && params[:filter_by_project].present?
 

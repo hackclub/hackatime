@@ -36,6 +36,26 @@ class Api::V1::Authenticated::MeControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "hours includes the final fractional second of the requested end date" do
+    user = create(:user)
+    access_token = create_oauth_access_token(user, scopes: "read")
+
+    Time.use_zone("UTC") do
+      travel_to Time.utc(2026, 12, 27, 12) do
+        create(:heartbeat, user: user, source_type: :direct_entry,
+          time: Time.utc(2026, 12, 27, 23, 58, 59.5).to_f, project: "time-boundary", category: "coding")
+        create(:heartbeat, user: user, source_type: :direct_entry,
+          time: Time.utc(2026, 12, 27, 23, 59, 59.5).to_f, project: "time-boundary", category: "coding")
+
+        get "/api/v1/authenticated/hours", params: { start_date: "2026-12-27", end_date: "2026-12-27" },
+          headers: bearer_header(access_token)
+
+        assert_response :success
+        assert_equal 60, response.parsed_body.fetch("total_seconds")
+      end
+    end
+  end
+
   test "missing revoked and expired credentials remain unauthorized" do
     user = create(:user)
     revoked_token = create_oauth_access_token(user, scopes: "profile")

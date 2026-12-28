@@ -8,37 +8,47 @@ class DashboardRollupRefreshService < ApplicationService
   end
 
   def call
+    DashboardRollup.with_refresh_lock(@user.id) { refresh }
+  end
+
+  def refresh
     now = Time.current
+    source_generation = User.where(id: @user.id).pick(:dashboard_rollup_generation).to_i
+    project_rollups = DashboardData::Snapshots.project_rollups_snapshot(scope: @scope, timezone: @user.timezone)
+    attributed_snapshot = DashboardData::Snapshots.attributed_dashboard_snapshot(
+      scope: @scope, fields: GROUPED_DIMENSIONS - [ :project ], timezone: @user.timezone
+    )
     records = [
       build_record(dimension: DashboardRollup::TOTAL_DIMENSION, bucket: nil,
-                   total_seconds: @scope.duration_seconds, now:,
-                   source_heartbeats_count: @scope.count,
-                   source_max_heartbeat_time: @scope.maximum(:time)),
+                   total_seconds: attributed_snapshot.fetch(:total_time), now:, source_generation:,
+                   payload: { timezone: @user.timezone },
+                   source_heartbeats_count: attributed_snapshot.fetch(:total_heartbeats),
+                   source_max_heartbeat_time: attributed_snapshot.fetch(:source_max_heartbeat_time)),
       build_record(dimension: DashboardRollup::FILTER_OPTIONS_DIMENSION, bucket: nil,
                    total_seconds: 0, now:, payload: filter_options_payload),
       build_record(dimension: DashboardRollup::ACTIVITY_GRAPH_DIMENSION, bucket: nil,
-                   total_seconds: 0, now:,
-                   payload: DashboardData::Snapshots.activity_graph_snapshot(user: @user, scope: @scope)),
+                   total_seconds: 0, now:, payload: attributed_snapshot.fetch(:activity_graph)),
       build_record(dimension: DashboardRollup::TODAY_STATS_DIMENSION, bucket: nil,
                    total_seconds: 0, now:,
                    payload: DashboardData::Snapshots.today_stats_snapshot(user: @user, scope: @scope)),
       build_record(dimension: DashboardRollup::CODING_RHYTHM_DIMENSION, bucket: nil,
-                   total_seconds: 0, now:,
-                   payload: DashboardData::Snapshots.coding_rhythm_snapshot(user: @user, scope: @scope))
+                   total_seconds: 0, now:, payload: attributed_snapshot.fetch(:coding_rhythm))
     ]
 
-    GROUPED_DIMENSIONS.each do |dimension|
-      grouped_durations(dimension).each do |bucket, total_seconds|
+    grouped_durations = attributed_snapshot.fetch(:grouped_durations)
+    grouped_durations[:project] = project_rollups.fetch(:durations)
+    grouped_durations.each do |dimension, buckets|
+      buckets.each do |bucket, total_seconds|
         records << build_record(dimension:, bucket:, total_seconds:, now:)
       end
     end
-    DashboardData::Snapshots.weekly_project_stats(user: @user, scope: @scope).each do |week_key, projects|
+    project_rollups.fetch(:weekly_project_stats).each do |week_key, projects|
       projects.each do |project, total_seconds|
         records << build_record(dimension: WEEKLY_PROJECT_DIMENSION,
                                 bucket: [ week_key, project ].to_json, total_seconds:, now:)
       end
     end
-    DashboardData::Snapshots.project_details_snapshot(scope: @scope).each do |project, details|
+    project_rollups.fetch(:details).each do |project, details|
       records << build_record(
         dimension: DashboardRollup::PROJECT_DETAILS_DIMENSION, bucket: project,
         total_seconds: details.fetch(:total_seconds), now:,
@@ -56,7 +66,6 @@ class DashboardRollupRefreshService < ApplicationService
       DashboardRollup.where(user_id: @user.id).delete_all
       DashboardRollup.insert_all!(records)
     end
-    DashboardRollup.clear_dirty(@user.id)
   end
 
   private
@@ -66,6 +75,7 @@ class DashboardRollupRefreshService < ApplicationService
     bucket:,
     total_seconds:,
     now:,
+    source_generation: nil,
     source_heartbeats_count: nil,
     source_max_heartbeat_time: nil,
     payload: nil
@@ -76,17 +86,13 @@ class DashboardRollupRefreshService < ApplicationService
       bucket_value: bucket.to_s,
       bucket_value_present: !bucket.nil?,
       total_seconds: total_seconds.to_i,
+      source_generation:,
       source_heartbeats_count:,
       source_max_heartbeat_time:,
       payload:,
       created_at: now,
       updated_at: now
     }
-  end
-
-  def grouped_durations(dimension)
-    return DashboardData::Snapshots.project_grouped_durations(@scope) if dimension == :project
-    Heartbeat.attributed_durations_by(@scope, dimension)
   end
 
   def filter_options_payload

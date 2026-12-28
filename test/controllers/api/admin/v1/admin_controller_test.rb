@@ -24,6 +24,30 @@ class Api::Admin::V1::AdminControllerTest < ActionDispatch::IntegrationTest
     assert_equal "Go net/http", response_ja4.fetch("name")
   end
 
+  test "admin heartbeat date filters include the final fractional second" do
+    admin = create(:user, :superadmin)
+    key = create(:admin_api_key, user: admin, name: "test")
+    user = create(:user, username: "admin_hb_frac", timezone: "UTC")
+
+    Time.use_zone("UTC") do
+      create(:heartbeat, user:, time: Time.utc(2026, 12, 27, 23, 58, 59.5).to_f,
+        project: "fractional", entity: "first.rb", source_type: :direct_entry)
+      last = create(:heartbeat, user:, time: Time.utc(2026, 12, 27, 23, 59, 59.5).to_f,
+        project: "fractional", entity: "last.rb", source_type: :direct_entry)
+
+      get "/api/admin/v1/user/heartbeats",
+        params: { user_id: user.id, start_date: "2026-12-27", end_date: "2026-12-27" },
+        headers: auth_headers(key)
+
+      assert_response :success
+      assert_includes response.parsed_body.fetch("heartbeats").map { |heartbeat| heartbeat.fetch("id") }, last.id
+
+      get "/api/admin/v1/user/stats", params: { user_id: user.id, date: "2026-12-27" }, headers: auth_headers(key)
+      assert_response :success
+      assert_equal 60, response.parsed_body.fetch("total_duration")
+    end
+  end
+
   test "admin heartbeat reads include poisoned heartbeats" do
     admin = create(:user, :superadmin)
     key = create(:admin_api_key, user: admin, name: "test")

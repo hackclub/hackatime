@@ -146,7 +146,7 @@ module Api
             end_time = date.end_of_day.utc
           end
 
-          heartbeats = user.heartbeats.with_excluded.where(time: start_time.to_i..end_time.to_i).order(:time)
+          heartbeats = user.heartbeats.with_excluded.where(time: start_time.to_f..end_time.to_f).order(:time)
 
           render json: {
             user_id: user.id,

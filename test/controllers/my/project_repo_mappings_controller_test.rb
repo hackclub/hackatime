@@ -38,6 +38,28 @@ class My::ProjectRepoMappingsControllerTest < ActionDispatch::IntegrationTest
     assert_inertia_deferred_props :projects_data
   end
 
+  test "interval-filtered project cache invalidates when heartbeat generation advances" do
+    travel_to Time.utc(2026, 4, 14, 12, 0, 0) do
+      user = create(:user)
+      create_project_heartbeats(user, "alpha")
+      sign_in_as(user)
+
+      get my_projects_path(interval: "last_7_days")
+      inertia_reload_only :projects_data
+      assert_equal 120, inertia.props.dig("projects_data", "total_time_seconds")
+
+      travel 1.minute
+      create(:heartbeat, user: user, project: "alpha", category: "coding", time: Time.current.to_i, source_type: :test_entry)
+      travel 1.minute
+      create(:heartbeat, user: user, project: "alpha", category: "coding", time: Time.current.to_i, source_type: :test_entry)
+
+      get my_projects_path(interval: "last_7_days")
+      inertia_reload_only :projects_data
+
+      assert_equal 240, inertia.props.dig("projects_data", "total_time_seconds")
+    end
+  end
+
   test "index still defers interval-filtered project data" do
     user = create(:user)
     create(:project_repo_mapping, user: user, project_name: "alpha")

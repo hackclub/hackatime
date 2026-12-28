@@ -1,6 +1,8 @@
 class DashboardRollupRefreshJob < ApplicationJob
   queue_as :latency_5m
 
+  retry_on StandardError, wait: :polynomially_longer, attempts: 5
+
   include GoodJob::ActiveJobExtensions::Concurrency
 
   good_job_control_concurrency_with(
@@ -21,8 +23,13 @@ class DashboardRollupRefreshJob < ApplicationJob
   def perform(user_id)
     user = User.find_by(id: user_id)
     return unless user
+
     DashboardRollupRefreshService.new(user:).call
+    refresh_succeeded = true
   ensure
     Rails.cache.delete(self.class.enqueue_cache_key(user_id))
+    if refresh_succeeded && user && DashboardRollup.dirty?(user_id)
+      self.class.schedule_for(user_id, wait: 0.seconds)
+    end
   end
 end

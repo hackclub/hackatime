@@ -6,7 +6,7 @@ class DashboardRollup < ApplicationRecord
   TODAY_STATS_DIMENSION = "today_stats".freeze
   FILTER_OPTIONS_DIMENSION = "filter_options".freeze
   CODING_RHYTHM_DIMENSION = "coding_rhythm".freeze
-  DIRTY_CACHE_KEY_PREFIX = "dashboard_rollup_dirty".freeze
+  REFRESH_LOCK_NAMESPACE = 20_261_227
 
   belongs_to :user
 
@@ -20,8 +20,38 @@ class DashboardRollup < ApplicationRecord
   def total_dimension? = dimension == TOTAL_DIMENSION
   def bucket = bucket_value_present ? bucket_value : nil
 
-  def self.dirty_cache_key(user_id) = "#{DIRTY_CACHE_KEY_PREFIX}_#{user_id}"
-  def self.mark_dirty(user_id) = Rails.cache.write(dirty_cache_key(user_id), true, expires_in: 1.day, unless_exist: true)
-  def self.clear_dirty(user_id) = Rails.cache.delete(dirty_cache_key(user_id))
-  def self.dirty?(user_id) = Rails.cache.exist?(dirty_cache_key(user_id))
+  # Serialize refresh publishers without blocking heartbeat ingestion. Dirty
+  # markers use a persistent per-user generation counter instead of a cache
+  # boolean, so an update during a refresh cannot be erased by that refresh.
+  def self.with_refresh_lock(user_id)
+    connection_pool.with_connection do |connection|
+      lock_args = "#{REFRESH_LOCK_NAMESPACE}, #{Integer(user_id)}"
+      connection.execute("SELECT pg_advisory_lock(#{lock_args})")
+      begin
+        yield
+      ensure
+        connection.execute("SELECT pg_advisory_unlock(#{lock_args})")
+      end
+    end
+  end
+
+  def self.mark_dirty(user_id)
+    User.where(id: user_id).update_all("dashboard_rollup_generation = dashboard_rollup_generation + 1")
+  end
+
+  def self.clear_dirty(user_id)
+    generation = User.where(id: user_id).pick(:dashboard_rollup_generation)
+    return unless generation
+
+    where(user_id: user_id, dimension: TOTAL_DIMENSION).update_all(
+      source_generation: generation,
+      updated_at: Time.current
+    )
+  end
+
+  def self.dirty?(user_id)
+    generation = User.where(id: user_id).pick(:dashboard_rollup_generation).to_i
+    source_generation = where(user_id: user_id, dimension: TOTAL_DIMENSION).pick(:source_generation)
+    source_generation.nil? ? generation.positive? || where(user_id: user_id, dimension: TOTAL_DIMENSION).exists? : source_generation != generation
+  end
 end

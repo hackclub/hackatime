@@ -29,6 +29,24 @@ class WakatimeServiceSummaryTest < ActiveSupport::TestCase
     assert_operator fresh_summary[:total_seconds], :>, cached_summary[:total_seconds]
   end
 
+  test "daily summaries reconcile fractional project durations with the rounded daily total" do
+    base = Time.utc(2026, 12, 27, 12).to_f
+    create_heartbeat(project: "alpha", language: "Ruby", time: base)
+    create_heartbeat(project: "beta", language: "Python", time: base + 0.6)
+    create_heartbeat(project: "beta", language: "Python", time: base + 1.2)
+
+    result = WakatimeService.new(
+      user: @user, specific_filters: [], allow_cache: false, limit: nil,
+      start_date: base, end_date: base + 10
+    ).generate_daily_summaries(timezone: "UTC", start_date: Date.new(2026, 12, 27), end_date: Date.new(2026, 12, 27))
+
+    day = result.fetch(:data).first
+    total = day.dig(:grand_total, :total_seconds)
+
+    assert_equal 1, total
+    assert_equal total, day.fetch(:projects).sum { |project| project.fetch(:total_seconds) }
+  end
+
   private
 
   def summary_for(allow_cache:)

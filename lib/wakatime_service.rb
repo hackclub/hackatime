@@ -171,9 +171,13 @@ class WakatimeService
       }
     end
 
+    running_durations = Hash.new(0.0)
     Heartbeat.daily_activity_summary_rows(scope: @scope, timezone: timezone).each do |row|
-      activity = activity_by_date[row.fetch("local_date").to_date]
-      duration = row.fetch("duration").to_i
+      date = row.fetch("local_date").to_date
+      activity = activity_by_date[date]
+      previous_total = running_durations[date].round(half: :even)
+      running_durations[date] += row.fetch("duration").to_f
+      duration = running_durations[date].round(half: :even) - previous_total
       activity[:total_seconds] += duration
       activity[:projects][row["project"].presence || "Other"] += duration
       activity[:ai_input_tokens] += row.fetch("ai_input_tokens").to_i
