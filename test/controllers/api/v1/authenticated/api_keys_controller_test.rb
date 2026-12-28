@@ -115,6 +115,19 @@ class Api::V1::Authenticated::ApiKeysControllerTest < ActionDispatch::Integratio
     end
   end
 
+  test "an app only its owner had authorized keeps old access for the owner alone" do
+    owner = create(:user)
+    application = create(:oauth_application, owner:, legacy_api_keys_access_until: Time.utc(2027, 1, 31),
+      legacy_api_keys_owner_only: true)
+
+    travel_to Time.utc(2027, 1, 30) do
+      fetch_key(bearer_header(create_token(application, owner, "profile")))
+
+      get "/api/v1/authenticated/api_keys", headers: bearer_header(create_token(application, create(:user), "profile"))
+      assert_response :forbidden
+    end
+  end
+
   private
 
   def create_token(application, user, scopes)

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_28_150000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_28_160000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_stat_statements"
@@ -551,6 +551,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_28_150000) do
     t.datetime "legacy_api_keys_access_until"
     t.datetime "api_keys_scope_notice_sent_at"
     t.datetime "api_keys_scope_final_notice_sent_at"
+    t.boolean "legacy_api_keys_owner_only", default: false, null: false
     t.index ["owner_type", "owner_id"], name: "index_oauth_applications_on_owner"
     t.index ["uid"], name: "index_oauth_applications_on_uid", unique: true
   end
