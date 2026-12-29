@@ -6,7 +6,7 @@ module TimeRangeFilterable
       human_name: "Today",
       calculate: -> {
         now = Time.current
-        now.beginning_of_day..TimeRangeFilterable.inclusive_end_before(now.tomorrow.beginning_of_day)
+        now.beginning_of_day...now.tomorrow.beginning_of_day
       }
     },
     yesterday: {
@@ -14,49 +14,49 @@ module TimeRangeFilterable
       calculate: -> {
         now = Time.current
         yesterday = now - 1.day
-        yesterday.beginning_of_day..TimeRangeFilterable.inclusive_end_before(now.beginning_of_day)
+        yesterday.beginning_of_day...now.beginning_of_day
       }
     },
     this_week: {
       human_name: "This Week",
       calculate: -> {
         now = Time.current
-        now.beginning_of_week..TimeRangeFilterable.inclusive_end_before(now.next_week.beginning_of_week)
+        now.beginning_of_week...now.next_week.beginning_of_week
       }
     },
     last_7_days: {
       human_name: "Last 7 Days",
       calculate: -> {
         now = Time.current
-        (now - 6.days).beginning_of_day..TimeRangeFilterable.inclusive_end_before(now.tomorrow.beginning_of_day)
+        (now - 6.days).beginning_of_day...now.tomorrow.beginning_of_day
       }
     },
     this_month: {
       human_name: "This Month",
       calculate: -> {
         now = Time.current
-        now.beginning_of_month..TimeRangeFilterable.inclusive_end_before(now.next_month.beginning_of_month)
+        now.beginning_of_month...now.next_month.beginning_of_month
       }
     },
     last_30_days: {
       human_name: "Last 30 Days",
       calculate: -> {
         now = Time.current
-        (now - 29.days).beginning_of_day..TimeRangeFilterable.inclusive_end_before(now.tomorrow.beginning_of_day)
+        (now - 29.days).beginning_of_day...now.tomorrow.beginning_of_day
       }
     },
     this_year: {
       human_name: "This Year",
       calculate: -> {
         now = Time.current
-        now.beginning_of_year..TimeRangeFilterable.inclusive_end_before(now.next_year.beginning_of_year)
+        now.beginning_of_year...now.next_year.beginning_of_year
       }
     },
     last_12_months: {
       human_name: "Last 12 Months",
       calculate: -> {
         now = Time.current
-        (now - 12.months).beginning_of_day..TimeRangeFilterable.inclusive_end_before(now.tomorrow.beginning_of_day)
+        (now - 12.months).beginning_of_day...now.tomorrow.beginning_of_day
       }
     },
     stardance:        { human_name: "Stardance",        calculate: -> { TimeRangeFilterable.datetime_range("2026-05-30 09:00:00", "2026-08-30 23:59:59") } },
@@ -67,16 +67,11 @@ module TimeRangeFilterable
     scrapyard:        { human_name: "Scrapyard Global", calculate: -> { TimeRangeFilterable.event_range("2025-03-14", "2025-03-17") } }
   }.freeze
 
-  # Float heartbeat timestamps can round an end-of-day boundary up to midnight.
-  def self.inclusive_end_before(next_boundary)
-    Time.zone.at(next_boundary.to_f.prev_float)
-  end
-
   def self.event_range(from_date, to_date, timezone: "America/New_York")
     Time.use_zone(timezone) do
       start_time = Time.zone.parse(from_date).beginning_of_day
       next_day = Time.zone.parse(to_date).tomorrow.beginning_of_day
-      start_time..inclusive_end_before(next_day)
+      start_time...next_day
     end
   end
 
@@ -97,7 +92,8 @@ module TimeRangeFilterable
           return config[:human_name] if range == config[:calculate].call
         end
 
-        "#{range.begin.strftime('%B %d, %Y')} - #{range.end.strftime('%B %d, %Y')}"
+        display_end = range.exclude_end? ? range.end - 1.second : range.end
+        "#{range.begin.strftime('%B %d, %Y')} - #{display_end.strftime('%B %d, %Y')}"
       end
     end
 

@@ -67,8 +67,9 @@ class HeartbeatTest < ActiveSupport::TestCase
           range = TimeRangeFilterable::RANGES.fetch(interval)[:calculate].call
 
           assert_equal (Time.current - days_before.days).beginning_of_day, range.begin, interval
-          assert_equal Time.current.to_date, range.end.to_date, interval
-          assert_equal Time.current.tomorrow.beginning_of_day.to_f.prev_float, range.end.to_f, interval
+          assert range.exclude_end?, interval
+          assert_equal Time.current.to_date, (range.end - 1.second).to_date, interval
+          assert_equal Time.current.tomorrow.beginning_of_day.to_f, range.end.to_f, interval
         end
       end
     end
@@ -80,6 +81,7 @@ class HeartbeatTest < ActiveSupport::TestCase
         user = create(:user, timezone: "UTC")
         last_fractional_second = create(:heartbeat, user:, time: Time.utc(2026, 12, 27, 23, 59, 59.5).to_f)
         next_day = create(:heartbeat, user:, time: Time.utc(2026, 12, 28, 0, 0, 0).to_f)
+        next_month = create(:heartbeat, user:, time: Time.utc(2027, 1, 1, 0, 0, 0).to_f)
 
         today = Heartbeat.today
 
@@ -110,6 +112,7 @@ class HeartbeatTest < ActiveSupport::TestCase
         yesterday_last = create(:heartbeat, user:, time: Time.utc(2026, 12, 26, 23, 59, 59.5).to_f)
         today_last = create(:heartbeat, user:, time: Time.utc(2026, 12, 27, 23, 59, 59.5).to_f)
         next_day = create(:heartbeat, user:, time: Time.utc(2026, 12, 28, 0, 0, 0).to_f)
+        next_month = create(:heartbeat, user:, time: Time.utc(2027, 1, 1, 0, 0, 0).to_f)
 
         assert_includes Heartbeat.yesterday, yesterday_last
         assert_not_includes Heartbeat.yesterday, today_last
@@ -117,7 +120,34 @@ class HeartbeatTest < ActiveSupport::TestCase
         assert_not_includes Heartbeat.last_7_days, next_day
         assert_includes Heartbeat.this_week, today_last
         assert_not_includes Heartbeat.this_week, next_day
+        assert_includes Heartbeat.this_month, today_last
+        assert_not_includes Heartbeat.this_month, next_month
+        assert_includes Heartbeat.last_30_days, today_last
+        assert_not_includes Heartbeat.last_30_days, next_day
+        assert_includes Heartbeat.this_year, today_last
+        assert_not_includes Heartbeat.this_year, next_month
+        assert_includes Heartbeat.last_12_months, today_last
+        assert_not_includes Heartbeat.last_12_months, next_day
       end
+    end
+  end
+  test "event ranges include the final fractional second but exclude the next midnight" do
+    Time.use_zone("UTC") do
+      user = create(:user, timezone: "UTC")
+      last_fractional_second = create(:heartbeat, user:, time: Time.utc(2026, 12, 27, 23, 59, 59.5).to_f)
+      next_day = create(:heartbeat, user:, time: Time.utc(2026, 12, 28, 0, 0, 0).to_f)
+      range = TimeRangeFilterable.event_range("2026-12-27", "2026-12-27", timezone: "UTC")
+
+      assert range.exclude_end?
+      assert_includes Heartbeat.where(time: range), last_fractional_second
+      assert_not_includes Heartbeat.where(time: range), next_day
+    end
+  end
+  test "humanize_range displays the final included day for exclusive calendar ranges" do
+    Time.use_zone("UTC") do
+      range = Time.zone.parse("2026-12-01").beginning_of_day...Time.zone.parse("2026-12-28").beginning_of_day
+
+      assert_equal "December 01, 2026 - December 27, 2026", Heartbeat.humanize_range(range)
     end
   end
   test "custom date filters retain fractional timestamps at the end of the selected day" do
