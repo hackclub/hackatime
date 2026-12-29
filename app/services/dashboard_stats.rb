@@ -72,7 +72,8 @@ class DashboardStats
         config = Heartbeat::RANGES.fetch(interval.to_sym)
         range = config.fetch(:calculate).call
         start_date = range.begin.to_date
-        end_date = [ range.end.to_date, Date.current ].min
+        range_end = range.exclude_end? ? range.end - 1.second : range.end
+        end_date = [ range_end.to_date, Date.current ].min
         [ start_date, end_date, config.fetch(:human_name) ] if start_date <= end_date
       else
         custom_coding_time_average_period(filter_options: filter_options)
