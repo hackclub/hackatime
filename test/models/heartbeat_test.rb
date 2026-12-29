@@ -73,6 +73,35 @@ class HeartbeatTest < ActiveSupport::TestCase
     end
   end
 
+  test "today scope includes the final fractional second and excludes the next midnight" do
+    Time.use_zone("UTC") do
+      travel_to Time.utc(2026, 12, 27, 12) do
+        user = create(:user, timezone: "UTC")
+        last_fractional_second = create(:heartbeat, user:, time: Time.utc(2026, 12, 27, 23, 59, 59.5).to_f)
+        next_day = create(:heartbeat, user:, time: Time.utc(2026, 12, 28, 0, 0, 0).to_f)
+
+        today = Heartbeat.today
+
+        assert_includes today, last_fractional_second
+        assert_not_includes today, next_day
+      end
+    end
+  end
+
+  test "today scope uses the user's local calendar day across daylight saving time" do
+    Time.use_zone("America/New_York") do
+      travel_to Time.zone.parse("2026-03-08 12:00:00") do
+        user = create(:user, timezone: "America/New_York")
+        last_fractional_second = create(:heartbeat, user:, time: Time.zone.parse("2026-03-08 23:59:59.5").to_f)
+        next_day = create(:heartbeat, user:, time: Time.zone.parse("2026-03-09 00:00:00").to_f)
+
+        today = Heartbeat.today
+
+        assert_includes today, last_fractional_second
+        assert_not_includes today, next_day
+      end
+    end
+  end
   test "custom date filters retain fractional timestamps at the end of the selected day" do
     Time.use_zone("UTC") do
       user = create(:user)

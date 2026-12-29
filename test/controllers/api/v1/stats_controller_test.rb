@@ -1,6 +1,23 @@
 require "test_helper"
 
 class Api::V1::StatsControllerTest < ActionDispatch::IntegrationTest
+  test "aggregate stats default end boundary includes the final fractional second of today" do
+    admin_api_key = create_admin_api_key
+    user = create(:user, username: "agg_#{SecureRandom.hex(3)}")
+
+    Time.use_zone("UTC") do
+      travel_to Time.utc(2026, 12, 27, 12) do
+        create_heartbeat(user:, time: Time.utc(2026, 12, 27, 23, 58, 59.5).to_f, project: "final-day", category: "coding")
+        create_heartbeat(user:, time: Time.utc(2026, 12, 27, 23, 59, 59.5).to_f, project: "final-day", category: "coding")
+        create_heartbeat(user:, time: Time.utc(2026, 12, 28, 0, 0, 0).to_f, project: "next-day", category: "coding")
+
+        get "/api/v1/stats", params: { username: user.username }, headers: { "Authorization" => "Bearer #{admin_api_key.token}" }
+
+        assert_response :success
+        assert_equal "60", response.body
+      end
+    end
+  end
   test "user_stats total_seconds matches full summary total for the same filters" do
     user = create(:user, username: "stats_user_#{SecureRandom.hex(3)}")
 

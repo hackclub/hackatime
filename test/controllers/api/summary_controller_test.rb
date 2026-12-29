@@ -10,6 +10,8 @@ class Api::SummaryControllerTest < ActionDispatch::IntegrationTest
           project: "alpha", language: "ruby", category: "coding", source_type: :test_entry)
         create(:heartbeat, user: user, time: Time.utc(2026, 12, 27, 23, 59, 59.5).to_f,
           project: "alpha", language: "ruby", category: "coding", source_type: :test_entry)
+        create(:heartbeat, user: user, time: Time.utc(2026, 12, 28, 0, 0, 0).to_f,
+          project: "next-day", language: "python", category: "coding", source_type: :test_entry)
 
         get "/api/summary", params: { user_id: user.slack_uid, from: "2026-12-27", to: "2026-12-27" }
 
