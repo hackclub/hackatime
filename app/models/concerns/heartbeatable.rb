@@ -275,12 +275,22 @@ module Heartbeatable
       SQL
     end
 
-    def attributed_durations_by(scope, field)
+    # Excluded rows stay in the ordered stream so their time is not reassigned
+    # to the next visible bucket. Only their contribution is omitted after gaps
+    # have been calculated.
+    def attributed_durations_by(scope, field, exclude_file_activity: false)
       scope = scope.with_valid_timestamps
       field_expr = connection.quote_column_name(field.to_s)
       attribution_heartbeats = scope.unscope(:group, :select, :order).select(:id, :time, field)
+      if exclude_file_activity
+        attribution_heartbeats = attribution_heartbeats.select(
+          Arel.sql("(ai_session IS NOT NULL OR COALESCE(user_agent, '') ILIKE '%terminal-wakatime%') AS excluded")
+        )
+      end
+      excluded_expr = exclude_file_activity ? "attribution_heartbeats.excluded" : "FALSE"
       heartbeat_gaps = unscoped.from(attribution_heartbeats, :attribution_heartbeats).select(<<~SQL.squish)
         attribution_heartbeats.#{field_expr} AS bucket,
+        #{excluded_expr} AS excluded,
         LAG(attribution_heartbeats.time) OVER (
           ORDER BY attribution_heartbeats.time, attribution_heartbeats.id
         ) AS duration_start,
@@ -291,7 +301,7 @@ module Heartbeatable
       sql = <<~SQL.squish
         SELECT bucket, COALESCE(SUM(duration), 0)::integer AS duration
         FROM (#{capped_durations.to_sql}) attributed_durations
-        WHERE bucket IS NOT NULL AND bucket <> ''
+        WHERE bucket IS NOT NULL AND bucket <> '' AND NOT COALESCE(excluded, FALSE)
         GROUP BY bucket
       SQL
 

@@ -20,7 +20,11 @@ class ProjectStatsService
 
   def total_time = @total_time ||= hb.duration_seconds
 
-  def file_count = hb.select(:entity).distinct.count
+  def file_count
+    hb.where(ai_session: nil)
+      .where("user_agent IS NULL OR user_agent NOT ILIKE ?", "%terminal-wakatime%")
+      .select(:entity).distinct.count
+  end
 
   def grouped(field, n, normalize: ->(k) { k.to_s }, display: nil)
     result = Heartbeat.attributed_durations_by(hb, field).each_with_object({}) do |(raw, dur), agg|
@@ -47,7 +51,7 @@ class ProjectStatsService
   def category_stats = grouped(:category, 10)
 
   def file_stats
-    Heartbeat.attributed_durations_by(hb, :entity)
+    Heartbeat.attributed_durations_by(hb, :entity, exclude_file_activity: true)
       .reject { |_, dur| dur < 60 }
       .sort_by { |_, d| -d }.first(50)
       .map { |entity, dur| [ h.shorten_file_path(entity), dur ] }
