@@ -80,3 +80,56 @@ The regression suite covers equality with the previous dimension and weekly calc
 - RuboCop: 23 files inspected, no offenses.
 - `git diff --check`: passed.
 - Migration `20261227180000`: applied in the local development database.
+
+
+## Skewed multi-user workload investigation
+
+A local-only synthetic benchmark compared a skewed distribution with a large target user and many small users. It ran against the Docker development database on PostgreSQL 18.7. No production database or remote environment was accessed.
+
+### Workload
+
+- 100,000 synthetic heartbeats across 81 existing local development users.
+- Skewed distribution: 50,000 rows for one target user and 625 rows for each of 80 smaller users.
+- Heartbeats were distributed across 40 projects, four languages, three editors and three operating systems.
+- The benchmark used the existing heartbeat schema and dashboard snapshot methods. Synthetic rows were inserted inside a transaction and rolled back after measurement.
+- 92 pre-existing local heartbeat rows remained intact.
+
+### Query-plan findings
+
+The planner estimates were close to actual visible row counts:
+
+| Target | Estimated timeline rows | Actual timeline rows |
+|---|---:|---:|
+| Large user | 50,349 | 50,092 |
+| Small user | 636 | 625 |
+
+The large user's global snapshot used a bitmap scan through `index_heartbeats_on_user_id_and_project`; the small user's snapshot used an index scan through `index_heartbeats_on_user_id`. The plans did not show a material cardinality-estimation problem for this distribution.
+
+At the default 4MB `work_mem`, the 50k-row global timeline sort spilled about 2.5 MB to disk. The project rollup's 50k-row sort spilled about 3.3 MB. The small-user sorts remained in memory.
+
+### Session-local work_mem comparison
+
+The large user's queries were measured in a 4MB, 16MB, 4MB sequence to reduce the risk of treating cache warm-up as a configuration improvement.
+
+| Query | 4MB first | 16MB | 4MB repeat |
+|---|---:|---:|---:|
+| Global snapshot EXPLAIN execution | 76.96 ms | 79.93 ms | 78.04 ms |
+| Project snapshot EXPLAIN execution | 101.13 ms | 99.73 ms | 104.46 ms |
+
+At 16MB, the large-user sorts changed from external merge to in-memory quicksort. However, the measured execution times did not show a meaningful or repeatable improvement. The ordinary three-run averages varied between rounds and are not treated as controlled service-level measurements.
+
+The small user's sorts remained in memory at both settings, with sub-millisecond to low-millisecond EXPLAIN execution times.
+
+### Conclusion
+
+- Skewed user sizes did not cause a material row-estimation error in this 100k-row synthetic workload.
+- Large-user snapshots can spill intermediate sorts at 4MB, while small-user snapshots do not.
+- Raising `work_mem` to 16MB removed those spills but did not produce a repeatable execution-time improvement.
+- Do not change the production `work_mem` setting based on this evidence.
+- Do not add another heartbeat index yet. The planner already selected user-specific indexes, and this experiment did not demonstrate that a new index would improve end-to-end refresh time.
+
+These are local synthetic observations, not production guarantees. A larger or more representative dataset may behave differently.
+
+### Cleanup
+
+The synthetic transaction was rolled back. The local heartbeat count returned to 92, and `VACUUM (FULL, ANALYZE) heartbeats` restored the development database to approximately 15 MB. No source-code changes were made for this investigation.
