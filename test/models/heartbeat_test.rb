@@ -140,6 +140,27 @@ class HeartbeatTest < ActiveSupport::TestCase
     end
   end
 
+  test "streak statuses distinguish an unextended current day" do
+    travel_to Time.utc(2026, 10, 18, 20) do
+      waiting = create(:user, timezone: "UTC")
+      extended = create(:user, timezone: "UTC")
+
+      [ waiting, extended ].each do |user|
+        create_heartbeat_sequence(user: user, started_at: Time.utc(2026, 10, 16, 9), editor: "vscode")
+        create_heartbeat_sequence(user: user, started_at: Time.utc(2026, 10, 17, 9), editor: "vscode")
+      end
+      create_heartbeat_sequence(user: extended, started_at: Time.utc(2026, 10, 18, 9), editor: "vscode")
+
+      statuses = Heartbeat.streak_statuses_for_users([ waiting.id, extended.id ])
+
+      assert_equal({ streak_days: 2, extended_today: false }, statuses[waiting.id])
+      assert_equal({ streak_days: 3, extended_today: true }, statuses[extended.id])
+      assert_equal 2, waiting.streak_days
+      assert_not waiting.streak_extended_today?
+      assert_equal 3, extended.streak_days
+      assert extended.streak_extended_today?
+    end
+  end
   test "daily streaks round a day's activity to the nearest second" do
     travel_to Time.utc(2026, 10, 18, 20) do
       user = create(:user, timezone: "UTC")

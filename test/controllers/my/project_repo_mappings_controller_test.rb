@@ -1,6 +1,38 @@
 require "test_helper"
 
 class My::ProjectRepoMappingsControllerTest < ActionDispatch::IntegrationTest
+  test "nav shows when today's activity has not extended the current streak" do
+    travel_to Time.utc(2026, 10, 18, 20) do
+      user = create(:user, timezone: "UTC")
+      create_streak_day(user, Time.utc(2026, 10, 16, 9))
+      create_streak_day(user, Time.utc(2026, 10, 17, 9))
+
+      sign_in_as(user)
+      get my_projects_path
+
+      assert_response :success
+      nav_user = inertia.props.dig("layout", "nav", "current_user")
+      assert_equal 2, nav_user["streak_days"]
+      assert_equal false, nav_user["streak_extended_today"]
+    end
+  end
+
+  test "nav shows the extended streak after today's activity reaches the threshold" do
+    travel_to Time.utc(2026, 10, 18, 20) do
+      user = create(:user, timezone: "UTC")
+      create_streak_day(user, Time.utc(2026, 10, 16, 9))
+      create_streak_day(user, Time.utc(2026, 10, 17, 9))
+      create_streak_day(user, Time.utc(2026, 10, 18, 9))
+
+      sign_in_as(user)
+      get my_projects_path
+
+      assert_response :success
+      nav_user = inertia.props.dig("layout", "nav", "current_user")
+      assert_equal 3, nav_user["streak_days"]
+      assert_equal true, nav_user["streak_extended_today"]
+    end
+  end
   test "index redirects guests" do
     get my_projects_path
 
@@ -109,6 +141,21 @@ class My::ProjectRepoMappingsControllerTest < ActionDispatch::IntegrationTest
   end
 
   private
+  def create_streak_day(user, started_at)
+    9.times do |index|
+      create(
+        :heartbeat,
+        user: user,
+        entity: "src/main.rb",
+        type: "file",
+        category: "coding",
+        editor: "vscode",
+        project: "streak-test",
+        time: (started_at + index * 2.minutes).to_f,
+        source_type: :test_entry
+      )
+    end
+  end
 
   def create_project_heartbeats(user, project_name)
     now = Time.current.to_i

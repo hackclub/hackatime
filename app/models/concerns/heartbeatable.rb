@@ -199,11 +199,15 @@ module Heartbeatable
     end
 
     # Consecutive local days with at least STREAK_DAY_SECONDS of activity,
-    # ending today if today already counts and yesterday otherwise. Walks back
-    # one day at a time (back 0 is today) and stops reading a day once it
-    # reaches the threshold, so a long streak reads a few heartbeats per day
-    # rather than every heartbeat in the streak.
+    # ending today if today already counts and yesterday otherwise. The status
+    # also tells the UI whether today's threshold has already been reached.
+    # The walk stops at the first short day, so a long streak reads only a few
+    # heartbeats per day rather than every heartbeat in the streak.
     def daily_streaks_for_users(user_ids, exclude_browser_time: false)
+      streak_statuses_for_users(user_ids, exclude_browser_time:).transform_values { |status| status[:streak_days] }
+    end
+
+    def streak_statuses_for_users(user_ids, exclude_browser_time: false)
       return {} if user_ids.empty?
 
       days = where.not(category: "browsing").with_valid_timestamps
@@ -218,12 +222,20 @@ module Heartbeatable
           SELECT user_id, timezone, day - 1, back + 1 FROM walk
           WHERE back < #{STREAK_MAX_DAYS} AND CASE WHEN back = 0 THEN TRUE ELSE #{active_day} END
         )
-        SELECT user_id, MAX(back) - 1 + MAX(CASE WHEN back = 0 AND #{active_day} THEN 1 ELSE 0 END)
-        FROM walk GROUP BY user_id
+        SELECT user_id,
+               MAX(back) - 1 + MAX(CASE WHEN back = 0 AND active_today THEN 1 ELSE 0 END),
+               MAX(CASE WHEN back = 0 AND active_today THEN 1 ELSE 0 END) = 1
+        FROM (SELECT walk.*, #{active_day} AS active_today FROM walk) AS streak_days
+        GROUP BY user_id
       SQL
-      streaks = connection.select_rows(sql, "Heartbeat Streaks").to_h { |id, streak| [ id.to_i, streak.to_i ] }
+      statuses = connection.select_rows(sql, "Heartbeat Streak Statuses").to_h do |user_id, streak, extended_today|
+        [ user_id.to_i, {
+          streak_days: streak.to_i,
+          extended_today: ActiveModel::Type::Boolean.new.cast(extended_today)
+        } ]
+      end
 
-      user_ids.index_with { |id| streaks.fetch(id, 0) }
+      user_ids.index_with { |id| statuses.fetch(id, { streak_days: 0, extended_today: false }) }
     end
 
     def daily_durations(user_timezone:, start_date: 365.days.ago, end_date: Time.current)

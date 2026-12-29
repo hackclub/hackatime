@@ -24,6 +24,9 @@
   const streak = $derived(
     user.streak_days ? streakTheme(user.streak_days) : null,
   );
+  const streakWaitingToExtend = $derived(
+    Boolean(user.streak_days) && user.streak_extended_today === false,
+  );
 </script>
 
 <div class="user-info flex min-h-10 items-center gap-2" title={user.title}>
@@ -54,7 +57,9 @@
 {#if streak && user.streak_days}
   <div
     class={`group inline-flex items-center gap-1 rounded-lg bg-gradient-to-r px-2 py-1 transition-[background-color,border-color,color,box-shadow] duration-200 ${streak.bg} border ${streak.bc} ${streak.hbg}`}
-    title={`${streakLabel(user.streak_days)} day streak`}
+    title={streakWaitingToExtend
+      ? `${streakLabel(user.streak_days)} day streak. Still active; reach 15 minutes today to extend it.`
+      : `${streakLabel(user.streak_days)} day streak`}
   >
     <StreakIcon
       class={`${streak.ic} transition-colors duration-200 group-hover:animate-pulse`}
@@ -64,6 +69,11 @@
     >
       {streakLabel(user.streak_days)}
       <span class={`ml-1 font-normal ${streak.tm}`}>day streak</span>
+      {#if streakWaitingToExtend}
+        <span class={`ml-1 text-xs font-medium ${streak.tm}`}
+          >not extended today</span
+        >
+      {/if}
     </span>
   </div>
 {/if}

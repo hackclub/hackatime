@@ -163,6 +163,7 @@ class InertiaController < ApplicationController
       country_code: current_user.country_code,
       country_name: country&.common_name,
       streak_days: current_user.streak_days,
+      streak_extended_today: current_user.streak_extended_today?,
       admin_level: current_user.admin_level
     }
   end
