@@ -17,6 +17,7 @@ class Api::SummaryControllerTest < ActionDispatch::IntegrationTest
 
         assert_response :success
         assert_equal 60, response.parsed_body.fetch("projects").find { |project| project.fetch("key") == "alpha" }.fetch("total")
+        assert_not_includes response.parsed_body.fetch("projects").map { |project| project.fetch("key") }, "next-day"
         assert_equal "2026-12-27T23:59:59Z", response.parsed_body.fetch("to")
       end
     end
