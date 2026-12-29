@@ -67,7 +67,8 @@ class HeartbeatTest < ActiveSupport::TestCase
           range = TimeRangeFilterable::RANGES.fetch(interval)[:calculate].call
 
           assert_equal (Time.current - days_before.days).beginning_of_day, range.begin, interval
-          assert_equal Time.current.end_of_day, range.end, interval
+          assert_equal Time.current.to_date, range.end.to_date, interval
+          assert_equal Time.current.tomorrow.beginning_of_day.to_f.prev_float, range.end.to_f, interval
         end
       end
     end
@@ -99,6 +100,23 @@ class HeartbeatTest < ActiveSupport::TestCase
 
         assert_includes today, last_fractional_second
         assert_not_includes today, next_day
+      end
+    end
+  end
+  test "named calendar scopes include the final fractional second but exclude the next midnight" do
+    Time.use_zone("UTC") do
+      travel_to Time.utc(2026, 12, 27, 12) do
+        user = create(:user, timezone: "UTC")
+        yesterday_last = create(:heartbeat, user:, time: Time.utc(2026, 12, 26, 23, 59, 59.5).to_f)
+        today_last = create(:heartbeat, user:, time: Time.utc(2026, 12, 27, 23, 59, 59.5).to_f)
+        next_day = create(:heartbeat, user:, time: Time.utc(2026, 12, 28, 0, 0, 0).to_f)
+
+        assert_includes Heartbeat.yesterday, yesterday_last
+        assert_not_includes Heartbeat.yesterday, today_last
+        assert_includes Heartbeat.last_7_days, today_last
+        assert_not_includes Heartbeat.last_7_days, next_day
+        assert_includes Heartbeat.this_week, today_last
+        assert_not_includes Heartbeat.this_week, next_day
       end
     end
   end
