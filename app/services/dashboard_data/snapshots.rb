@@ -124,15 +124,16 @@ module DashboardData
                       THEN COALESCE(SUM(activity_duration) FILTER (WHERE time BETWEEN #{activity_start} AND #{activity_end}), 0)
                       ELSE COALESCE(SUM(duration), 0) END AS duration,
                  COUNT(*)::integer AS heartbeats,
-                 MAX(time) AS max_time
+                 MAX(time) AS max_time,
+                 MIN(time) FILTER (WHERE duration > 0) AS first_contribution
           FROM attributed
           GROUP BY GROUPING SETS (#{grouping_sets.join(', ')})
           HAVING GROUPING(local_date) = 1 OR BOOL_OR(time BETWEEN #{activity_start} AND #{activity_end})
         )
-        SELECT dimension, bucket, duration, heartbeats, max_time
+        SELECT dimension, bucket, duration, heartbeats, max_time, first_contribution
         FROM grouped
         WHERE dimension = 'total' OR (bucket IS NOT NULL AND bucket <> '')
-        ORDER BY dimension, bucket
+        ORDER BY dimension, first_contribution NULLS LAST, bucket
       SQL
 
       result = {
@@ -152,13 +153,13 @@ module DashboardData
       connection.select_all(sql).each do |row|
         case row.fetch("dimension")
         when "total"
-          result[:total_time] = row.fetch("duration").to_i
+          result[:total_time] = row.fetch("duration").round
           result[:total_heartbeats] = row.fetch("heartbeats").to_i
           result[:source_max_heartbeat_time] = row["max_time"]
         when "coding_rhythm"
-          result[:coding_rhythm][:duration_by_slot][row.fetch("bucket")] = row.fetch("duration").to_i
+          result[:coding_rhythm][:duration_by_slot][row.fetch("bucket")] = row.fetch("duration").round
         when "activity_graph"
-          result[:activity_graph][:duration_by_date][row.fetch("bucket")] = row.fetch("duration").to_i
+          result[:activity_graph][:duration_by_date][row.fetch("bucket")] = row.fetch("duration").round
         else
           field = row.fetch("dimension").to_sym
           previous_total = running_duration[field].round(half: :even)
@@ -280,14 +281,20 @@ module DashboardData
       ranges = week_ranges(user.timezone)
       result = ranges.to_h { |week_key, *_| [ week_key, {} ] }
 
-      relation_sql = scope.with_valid_timestamps
-        .where.not(time: nil)
-        .where(time: ranges.last[1]..ranges.first[2])
+      timeline_scope = scope.with_valid_timestamps.where.not(time: nil).unscope(:group, :select, :order)
+      predecessor_sql = timeline_scope.where("time < ?", ranges.last[1])
+        .select("DISTINCT ON (project) id, time, project")
+        .order(:project, time: :desc, id: :desc)
+        .to_sql
+      in_range_sql = timeline_scope.where(time: ranges.last[1]..ranges.first[2])
         .select(:id, :time, :project)
         .to_sql
+      relation_sql = "(#{predecessor_sql}) UNION ALL (#{in_range_sql})"
 
       quoted_timezone = Heartbeat.connection.quote(user.timezone)
-      week_group_sql = "DATE_TRUNC('week', to_timestamp(time) AT TIME ZONE #{quoted_timezone})"
+      weekly_start = Heartbeat.connection.quote(ranges.last[1])
+      weekly_end = Heartbeat.connection.quote(ranges.first[2])
+      week_group_sql = "CASE WHEN time BETWEEN #{weekly_start} AND #{weekly_end} THEN DATE_TRUNC('week', to_timestamp(time) AT TIME ZONE #{quoted_timezone}) END"
 
       rows = Heartbeat.connection.select_all(<<~SQL.squish)
         SELECT TO_CHAR(week_group, 'YYYY-MM-DD') AS week_key,
@@ -305,6 +312,7 @@ module DashboardData
                  END AS diff
           FROM (#{relation_sql}) dashboard_heartbeats
         ) diffs
+        WHERE week_group IS NOT NULL
         GROUP BY week_group, grouped_time
         ORDER BY week_key DESC, grouped_time
       SQL
@@ -441,7 +449,8 @@ module DashboardData
       Time.use_zone(timezone) do
         (0..11).map do |week_offset|
           week_start = week_offset.weeks.ago.beginning_of_week
-          [ week_start.to_date.iso8601, week_start.to_f, week_offset.weeks.ago.end_of_week.to_f ]
+          # Float timestamps can round end_of_week up to the next Monday midnight.
+          [ week_start.to_date.iso8601, week_start.to_f, week_start.next_week.beginning_of_week.to_f.prev_float ]
         end
       end
     end
@@ -499,29 +508,34 @@ module DashboardData
       slot = "CONCAT(EXTRACT(ISODOW FROM #{local_time})::integer, '-', EXTRACT(HOUR FROM #{local_time})::integer)"
       aggregates = [ <<~SQL.squish ]
         SELECT 'total' AS dimension, NULL::text AS bucket, NULL::text AS week_key,
-               COALESCE(SUM(duration), 0) AS duration, COUNT(*) AS heartbeats
+               COALESCE(SUM(duration), 0) AS duration, COUNT(*) AS heartbeats,
+               NULL::double precision AS first_contribution
         FROM filtered
       SQL
       GROUPED_DIMENSIONS.each do |field|
         aggregates << <<~SQL.squish
-          SELECT '#{field}', #{field}::text, NULL::text, SUM(duration), NULL::bigint
+          SELECT '#{field}', #{field}::text, NULL::text, SUM(duration), NULL::bigint,
+                 MIN(time) FILTER (WHERE duration > 0)
           FROM filtered GROUP BY #{field}
         SQL
       end
       aggregates << <<~SQL.squish
-        SELECT 'weekly_project', project::text, #{week}, SUM(duration), NULL::bigint
+        SELECT 'weekly_project', project::text, #{week}, SUM(duration), NULL::bigint,
+               MIN(time) FILTER (WHERE duration > 0)
         FROM filtered
         WHERE time BETWEEN #{Heartbeat.connection.quote(ranges.last[1])} AND #{Heartbeat.connection.quote(ranges.first[2])}
         GROUP BY #{week}, project
       SQL
       aggregates << <<~SQL.squish
-        SELECT 'coding_rhythm', #{slot}, NULL::text, SUM(duration), NULL::bigint
+        SELECT 'coding_rhythm', #{slot}, NULL::text, SUM(duration), NULL::bigint,
+               MIN(time) FILTER (WHERE duration > 0)
         FROM filtered GROUP BY #{slot}
       SQL
 
       rows = Heartbeat.connection.select_all(<<~SQL.squish)
         WITH filtered AS MATERIALIZED (#{relation_sql})
         #{aggregates.join(' UNION ALL ')}
+        ORDER BY dimension, first_contribution NULLS LAST, bucket
       SQL
       snapshot = {
         total_time: 0,
@@ -530,18 +544,23 @@ module DashboardData
         weekly_project_stats: ranges.to_h { |key, *_| [ key, {} ] },
         coding_rhythm: { timezone: user.timezone, duration_by_slot: {} }
       }
+      running_duration = Hash.new(0.0)
       rows.each do |row|
-        duration = row["duration"].to_i
+        duration = row["duration"].to_f
         case row["dimension"]
         when "total"
-          snapshot[:total_time] = duration
+          snapshot[:total_time] = duration.round
           snapshot[:total_heartbeats] = row["heartbeats"].to_i
         when "weekly_project"
-          snapshot[:weekly_project_stats].fetch(row["week_key"])[row["bucket"]] = duration
+          snapshot[:weekly_project_stats].fetch(row["week_key"])[row["bucket"]] = duration.round
         when "coding_rhythm"
-          snapshot[:coding_rhythm][:duration_by_slot][row["bucket"]] = duration
+          snapshot[:coding_rhythm][:duration_by_slot][row["bucket"]] = duration.round
         else
-          snapshot[:grouped_durations].fetch(row["dimension"].to_sym)[row["bucket"]] = duration
+          field = row["dimension"].to_sym
+          previous_total = running_duration[field].round(half: :even)
+          running_duration[field] += duration
+          snapshot[:grouped_durations].fetch(field)[row["bucket"]] =
+            running_duration[field].round(half: :even) - previous_total
         end
       end
       snapshot

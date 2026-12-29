@@ -139,14 +139,16 @@ module Api
             range = parse_default_time_range or return
             start_time = Time.at(range.begin).utc
             end_time = Time.at(range.end).utc
+            end_timestamp = range.end
           else
             date = parse_date_param_default
             return unless date
             start_time = date.beginning_of_day.utc
             end_time = date.end_of_day.utc
+            end_timestamp = end_time.to_f.prev_float
           end
 
-          heartbeats = user.heartbeats.with_excluded.where(time: start_time.to_f..end_time.to_f).order(:time)
+          heartbeats = user.heartbeats.with_excluded.where(time: start_time.to_f..end_timestamp).order(:time)
 
           render json: {
             user_id: user.id,

@@ -72,6 +72,7 @@ class HeartbeatExportJobTest < ActiveJob::TestCase
     out_of_range = create_heartbeat(at_time: Time.utc(2026, 2, 9, 23, 59, 59), entity: "src/out.rb")
     in_range_one = create_heartbeat(at_time: Time.utc(2026, 2, 10, 9, 0, 0), entity: "src/in_one.rb")
     in_range_two = create_heartbeat(at_time: Time.utc(2026, 2, 11, 23, 59, 59), entity: "src/in_two.rb")
+    next_day_midnight = create_heartbeat(at_time: Time.utc(2026, 2, 12, 0, 0, 0), entity: "src/next_day.rb")
 
     HeartbeatExportJob.perform_now(
       @user.id,
@@ -88,6 +89,7 @@ class HeartbeatExportJobTest < ActiveJob::TestCase
 
     assert_equal [ in_range_one.id, in_range_two.id ], exported_ids
     assert_not_includes exported_ids, out_of_range.id
+    assert_not_includes exported_ids, next_day_midnight.id
     assert_equal "2026-02-10", payload.dig("export_info", "date_range", "start_date")
     assert_equal "2026-02-11", payload.dig("export_info", "date_range", "end_date")
   end

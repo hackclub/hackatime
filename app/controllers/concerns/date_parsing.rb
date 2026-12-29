@@ -11,7 +11,7 @@ module DateParsing
   def parse_default_time_range
     start_ts = parse_ts(params[:start_date], :start_date, :start, default: 10.years.ago.utc.to_i)
     return nil if performed?
-    end_ts = parse_ts(params[:end_date], :end_date, :end, default: Date.current.end_of_day.utc.to_f)
+    end_ts = parse_ts(params[:end_date], :end_date, :end, default: Date.current.tomorrow.beginning_of_day.utc.to_f.prev_float)
     return nil if performed?
     start_ts..end_ts
   end
@@ -32,7 +32,8 @@ module DateParsing
     query
   end
 
-  # Unified timestamp parser. Returns integer epoch seconds or renders an error.
+  # Unified timestamp parser. Returns epoch seconds or renders an error.
+  # Calendar end bounds use the previous representable float before midnight because heartbeat times are stored as doubles.
   def parse_ts(raw, field_name, boundary, default: nil)
     return default if raw.blank?
     value = raw.to_s.strip
@@ -44,7 +45,7 @@ module DateParsing
     else
       begin
         d = Date.parse(value)
-        return boundary == :end ? d.end_of_day.to_f : d.beginning_of_day.to_f
+        return boundary == :end ? d.next_day.beginning_of_day.to_f.prev_float : d.beginning_of_day.to_f
       rescue Date::Error, ArgumentError
       end
     end

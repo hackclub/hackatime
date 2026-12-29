@@ -48,6 +48,42 @@ class Api::Admin::V1::AdminControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "date-only admin filters exclude the following midnight and preserve explicit timestamp bounds" do
+    admin = create(:user, :superadmin)
+    key = create(:admin_api_key, user: admin, name: "test")
+    user = create(:user, timezone: "UTC")
+
+    Time.use_zone("UTC") do
+      travel_to Time.utc(2026, 12, 27, 12, 0, 0) do
+        create(:heartbeat, user:, time: Time.utc(2026, 12, 27, 23, 59, 30).to_f,
+          project: "date-boundary", entity: "before.rb", source_type: :direct_entry,
+          user_agent: "date-boundary-agent")
+        create(:heartbeat, user:, time: Time.utc(2026, 12, 28, 0, 0, 0).to_f,
+          project: "date-boundary", entity: "midnight.rb", source_type: :direct_entry,
+          user_agent: "date-boundary-agent")
+
+        get "/api/admin/v1/heartbeats/by_user_agent_segment",
+          params: { segment: "date-boundary-agent", start_date: "2026-12-27", end_date: "2026-12-27", count_only: true },
+          headers: auth_headers(key)
+        assert_response :success
+        assert_equal 1, response.parsed_body.fetch("total_count")
+
+        get "/api/admin/v1/heartbeats/by_user_agent_segment",
+          params: { segment: "date-boundary-agent", start_date: "2026-12-27", end_date: Time.utc(2026, 12, 28).to_i.to_s, count_only: true },
+          headers: auth_headers(key)
+        assert_response :success
+        assert_equal 2, response.parsed_body.fetch("total_count")
+
+        get "/api/admin/v1/user/stats", params: { user_id: user.id, start_date: "2026-12-27" }, headers: auth_headers(key)
+        assert_response :success
+        assert_equal 1, response.parsed_body.fetch("total_heartbeats")
+
+        get "/api/admin/v1/user/stats", params: { user_id: user.id, date: "2026-12-27" }, headers: auth_headers(key)
+        assert_response :success
+        assert_equal 1, response.parsed_body.fetch("total_heartbeats")
+      end
+    end
+  end
   test "admin heartbeat reads include poisoned heartbeats" do
     admin = create(:user, :superadmin)
     key = create(:admin_api_key, user: admin, name: "test")

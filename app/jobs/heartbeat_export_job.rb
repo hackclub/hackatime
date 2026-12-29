@@ -40,7 +40,7 @@ class HeartbeatExportJob < ApplicationJob
       start_date = Date.iso8601(start_date)
       end_date = Date.iso8601(end_date)
       heartbeats = user.heartbeats
-        .where("time >= ? AND time <= ?", start_date.beginning_of_day.to_f, end_date.end_of_day.to_f)
+        .where("time >= ? AND time <= ?", start_date.beginning_of_day.to_f, end_date.end_of_day.to_f.prev_float)
     end
 
     user_identifier = user.slack_uid.presence || "user_#{user.id}"

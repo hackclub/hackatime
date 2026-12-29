@@ -1,7 +1,9 @@
 class DashboardRollupRefreshJob < ApplicationJob
   queue_as :latency_5m
 
-  retry_on StandardError, wait: :polynomially_longer, attempts: 5
+  # Retry only transient database failures; programming and validation errors must surface immediately.
+  retry_on ActiveRecord::ConnectionFailed, ActiveRecord::ConnectionNotEstablished, ActiveRecord::Deadlocked, ActiveRecord::SerializationFailure,
+    ActiveRecord::LockWaitTimeout, wait: :polynomially_longer, attempts: 5
 
   include GoodJob::ActiveJobExtensions::Concurrency
 

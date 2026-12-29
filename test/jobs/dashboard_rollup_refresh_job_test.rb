@@ -63,7 +63,7 @@ class DashboardRollupRefreshJobTest < ActiveJob::TestCase
     Rails.cache.write(DashboardRollupRefreshJob.enqueue_cache_key(user.id), true)
 
     refresh = Object.new
-    refresh.define_singleton_method(:call) { raise "simulated transient refresh failure" }
+    refresh.define_singleton_method(:call) { raise ActiveRecord::Deadlocked, "simulated transient refresh failure" }
 
     with_refresh_service(refresh) do
       assert_enqueued_with(job: DashboardRollupRefreshJob, args: [ user.id ]) do
@@ -75,6 +75,41 @@ class DashboardRollupRefreshJobTest < ActiveJob::TestCase
     assert_not Rails.cache.exist?(DashboardRollupRefreshJob.enqueue_cache_key(user.id))
   end
 
+  test "retries database connection failures" do
+    user = create(:user)
+    DashboardRollup.mark_dirty(user.id)
+    Rails.cache.write(DashboardRollupRefreshJob.enqueue_cache_key(user.id), true)
+
+    refresh = Object.new
+    refresh.define_singleton_method(:call) { raise ActiveRecord::ConnectionNotEstablished, "simulated lost connection" }
+
+    with_refresh_service(refresh) do
+      assert_enqueued_with(job: DashboardRollupRefreshJob, args: [ user.id ]) do
+        DashboardRollupRefreshJob.perform_now(user.id)
+      end
+    end
+
+    assert DashboardRollup.dirty?(user.id)
+    assert_not Rails.cache.exist?(DashboardRollupRefreshJob.enqueue_cache_key(user.id))
+  end
+  test "does not retry unexpected refresh failures" do
+    user = create(:user)
+    DashboardRollup.mark_dirty(user.id)
+    Rails.cache.write(DashboardRollupRefreshJob.enqueue_cache_key(user.id), true)
+
+    refresh = Object.new
+    refresh.define_singleton_method(:call) { raise "simulated permanent refresh failure" }
+
+    with_refresh_service(refresh) do
+      assert_raises(RuntimeError) do
+        DashboardRollupRefreshJob.perform_now(user.id)
+      end
+      assert_no_enqueued_jobs only: DashboardRollupRefreshJob
+    end
+
+    assert DashboardRollup.dirty?(user.id)
+    assert_not Rails.cache.exist?(DashboardRollupRefreshJob.enqueue_cache_key(user.id))
+  end
   private
 
   def with_refresh_service(service)

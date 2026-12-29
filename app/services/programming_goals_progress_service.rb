@@ -37,7 +37,8 @@ class ProgrammingGoalsProgressService
 
   def tracked_seconds_for_goal(goal, now:)
     time_window = time_window_for(goal.period, now: now)
-    scope = user.heartbeats_excluding_archived_projects.where(time: time_window.begin.to_f..time_window.end.to_f)
+    # Keep the inclusive calendar window below the next midnight in double precision.
+    scope = user.heartbeats_excluding_archived_projects.where(time: time_window.begin.to_f..time_window.end.to_f.prev_float)
     scope = scope.where(project: goal.projects) if goal.projects.any?
 
     if goal.languages.any?

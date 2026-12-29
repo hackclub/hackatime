@@ -186,6 +186,95 @@ class DashboardRollupRefreshServiceTest < ActiveSupport::TestCase
     end
   end
 
+  test "aggregate dashboard snapshots preserve fractional seconds across totals and calendar buckets" do
+    travel_to Time.utc(2026, 4, 14, 12, 0, 0) do
+      user = create(:user, timezone: "UTC")
+      create_heartbeat(user, "2026-04-14 09:00:00.000 UTC", project: "fractional", language: "ruby", editor: "vscode", operating_system: "linux", category: "coding")
+      create_heartbeat(user, "2026-04-14 09:00:00.750 UTC", project: "fractional", language: "ruby", editor: "vscode", operating_system: "linux", category: "coding")
+
+      scope = user.heartbeats
+      snapshot = DashboardData::Snapshots.attributed_dashboard_snapshot(scope:, fields: [ :language ], timezone: user.timezone)
+
+      assert_equal 1, scope.duration_seconds
+      assert_equal 1, snapshot[:total_time]
+      assert_equal 1, snapshot[:grouped_durations].fetch(:language).fetch("ruby")
+      assert_equal 1, snapshot[:coding_rhythm][:duration_by_slot].fetch("2-9")
+      assert_equal 1, snapshot[:activity_graph][:duration_by_date].fetch("2026-04-14")
+    end
+  end
+
+  test "dashboard dimension rounding follows the first positive heartbeat contribution" do
+    travel_to Time.utc(2026, 4, 14, 12, 0, 0) do
+      user = create(:user, timezone: "UTC")
+      base = Time.utc(2026, 4, 14, 9, 0, 0).to_f
+      [ [ "ruby", 0.0 ], [ "ruby", 0.5 ], [ "python", 1.0 ] ].each do |language, offset|
+        create(:heartbeat, user:, time: base + offset, project: "rounding", language:, editor: "vscode",
+          operating_system: "linux", category: "coding", source_type: :test_entry)
+      end
+
+      scope = user.heartbeats
+      expected = Heartbeat.attributed_durations_by(scope, :language)
+      snapshot = DashboardData::Snapshots.attributed_dashboard_snapshot(scope:, fields: [ :language ], timezone: user.timezone)
+
+      assert_equal({ "ruby" => 0, "python" => 1 }, expected)
+      assert_equal expected, snapshot[:grouped_durations].fetch(:language)
+    end
+  end
+
+  test "filtered dashboard snapshots preserve fractional seconds and chronological bucket rounding" do
+    travel_to Time.utc(2026, 4, 14, 12, 0, 0) do
+      user = create(:user, timezone: "UTC")
+      base = Time.utc(2026, 4, 14, 9, 0, 0).to_f
+      [ [ "ruby", 0.0 ], [ "ruby", 0.5 ], [ "python", 1.0 ] ].each do |language, offset|
+        create(:heartbeat, user:, time: base + offset, project: "rounding", language:, editor: "vscode",
+          operating_system: "linux", category: "coding", source_type: :test_entry)
+      end
+
+      attributed = DashboardData::Snapshots.attributed_dashboard_scope(user.heartbeats)
+      filtered = attributed.where(editor: "vscode")
+      snapshot = DashboardData::Snapshots.filtered_query_snapshot(user:, scope: filtered)
+
+      assert_equal 1, snapshot[:total_time]
+      assert_equal({ "ruby" => 0, "python" => 1 }, snapshot[:grouped_durations].fetch(:language))
+      assert_equal 1, snapshot[:coding_rhythm][:duration_by_slot].fetch("2-9")
+      assert_equal 1, snapshot[:weekly_project_stats].fetch("2026-04-13").fetch("rounding")
+    end
+  end
+  test "weekly rollups exclude the next Monday midnight" do
+    travel_to Time.utc(2026, 4, 14, 12, 0, 0) do
+      user = create(:user, timezone: "UTC")
+      next_week_start = Time.utc(2026, 4, 20, 0, 0, 0).to_f
+      create(:heartbeat, user:, time: next_week_start, project: "next-week", language: "ruby", editor: "vscode",
+        operating_system: "linux", category: "coding", source_type: :test_entry)
+
+      scope = user.heartbeats
+      rollup_snapshot = DashboardData::Snapshots.project_rollups_snapshot(scope:, timezone: user.timezone)
+      fallback_stats = DashboardData::Snapshots.weekly_project_stats(user:, scope:)
+
+      assert_equal 12, rollup_snapshot[:weekly_project_stats].length
+      assert rollup_snapshot[:weekly_project_stats].values.none? { |projects| projects.key?("next-week") }
+      assert_equal 12, fallback_stats.length
+      assert fallback_stats.values.none? { |projects| projects.key?("next-week") }
+    end
+  end
+  test "weekly fallback retains the predecessor before the oldest displayed week" do
+    travel_to Time.utc(2026, 4, 14, 12, 0, 0) do
+      user = create(:user, timezone: "UTC")
+      oldest_week_key, oldest_week_start, = DashboardData::Snapshots.week_ranges(user.timezone).last
+
+      [ oldest_week_start - 30, oldest_week_start + 30 ].each do |timestamp|
+        create(:heartbeat, user:, time: timestamp, project: "oldest-week", language: "ruby", editor: "vscode",
+          operating_system: "linux", category: "coding", source_type: :test_entry)
+      end
+
+      scope = user.heartbeats
+      rollup_snapshot = DashboardData::Snapshots.project_rollups_snapshot(scope:, timezone: user.timezone)
+      fallback_stats = DashboardData::Snapshots.weekly_project_stats(user:, scope:)
+
+      assert_equal 60, rollup_snapshot[:weekly_project_stats].fetch(oldest_week_key).fetch("oldest-week")
+      assert_equal 60, fallback_stats.fetch(oldest_week_key).fetch("oldest-week")
+    end
+  end
   test "attributes dashboard dimensions, total, coding rhythm, and activity graph in one query" do
     travel_to Time.utc(2026, 4, 14, 12, 0, 0) do
       user = create(:user, timezone: "America/New_York")
