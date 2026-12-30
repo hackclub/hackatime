@@ -100,6 +100,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_28_160000) do
     t.integer "total_seconds", default: 0, null: false
     t.datetime "updated_at", null: false
     t.bigint "user_id", null: false
+    t.bigint "source_generation"
     t.index ["bucket_value"], name: "index_dashboard_rollups_on_bucket_value"
     t.index ["dimension"], name: "index_dashboard_rollups_on_dimension_total", where: "(((dimension)::text = 'total'::text) AND (total_seconds > 0))"
     t.index ["user_id", "dimension", "bucket_value_present", "bucket_value"], name: "idx_dashboard_rollups_user_dimension_bucket", unique: true
@@ -761,6 +762,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_28_160000) do
     t.string "username"
     t.boolean "uses_slack_status", default: false, null: false
     t.boolean "weekly_summary_email_enabled", default: true, null: false
+    t.bigint "dashboard_rollup_generation", default: 0, null: false
     t.index "lower((username)::text)", name: "index_users_on_lower_username_unique", unique: true
     t.index ["display_name_override"], name: "index_users_on_display_name_override_trgm", opclass: :gin_trgm_ops, using: :gin
     t.index ["github_uid", "github_access_token"], name: "index_users_on_github_uid_and_access_token"

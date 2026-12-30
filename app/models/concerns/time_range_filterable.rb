@@ -4,35 +4,60 @@ module TimeRangeFilterable
   RANGES = {
     today: {
       human_name: "Today",
-      calculate: -> { Time.current.beginning_of_day..Time.current.end_of_day }
+      calculate: -> {
+        now = Time.current
+        now.beginning_of_day...now.tomorrow.beginning_of_day
+      }
     },
     yesterday: {
       human_name: "Yesterday",
-      calculate: -> { (Time.current - 1.day).beginning_of_day..(Time.current - 1.day).end_of_day }
+      calculate: -> {
+        now = Time.current
+        yesterday = now - 1.day
+        yesterday.beginning_of_day...now.beginning_of_day
+      }
     },
     this_week: {
       human_name: "This Week",
-      calculate: -> { Time.current.beginning_of_week..Time.current.end_of_week }
+      calculate: -> {
+        now = Time.current
+        now.beginning_of_week...now.next_week.beginning_of_week
+      }
     },
     last_7_days: {
       human_name: "Last 7 Days",
-      calculate: -> { (Time.current - 7.days).beginning_of_day..Time.current.end_of_day }
+      calculate: -> {
+        now = Time.current
+        (now - 6.days).beginning_of_day...now.tomorrow.beginning_of_day
+      }
     },
     this_month: {
       human_name: "This Month",
-      calculate: -> { Time.current.beginning_of_month..Time.current.end_of_month }
+      calculate: -> {
+        now = Time.current
+        now.beginning_of_month...now.next_month.beginning_of_month
+      }
     },
     last_30_days: {
       human_name: "Last 30 Days",
-      calculate: -> { (Time.current - 30.days).beginning_of_day..Time.current.end_of_day }
+      calculate: -> {
+        now = Time.current
+        (now - 29.days).beginning_of_day...now.tomorrow.beginning_of_day
+      }
     },
     this_year: {
       human_name: "This Year",
-      calculate: -> { Time.current.beginning_of_year..Time.current.end_of_year }
+      calculate: -> {
+        now = Time.current
+        now.beginning_of_year...now.next_year.beginning_of_year
+      }
     },
     last_12_months: {
       human_name: "Last 12 Months",
-      calculate: -> { (Time.current - 12.months).beginning_of_day..Time.current.end_of_day }
+      calculate: -> {
+        now = Time.current
+        (now - 12.months).beginning_of_day...now.tomorrow.beginning_of_day
+      }
     },
     stardance:        { human_name: "Stardance",        calculate: -> { TimeRangeFilterable.datetime_range("2026-05-30 09:00:00", "2026-08-30 23:59:59") } },
     flavortown:       { human_name: "Flavortown",       calculate: -> { TimeRangeFilterable.event_range("2025-12-15", "2026-04-30") } },
@@ -44,7 +69,9 @@ module TimeRangeFilterable
 
   def self.event_range(from_date, to_date, timezone: "America/New_York")
     Time.use_zone(timezone) do
-      Time.zone.parse(from_date).beginning_of_day..Time.zone.parse(to_date).end_of_day
+      start_time = Time.zone.parse(from_date).beginning_of_day
+      next_day = Time.zone.parse(to_date).tomorrow.beginning_of_day
+      start_time...next_day
     end
   end
 
@@ -65,16 +92,21 @@ module TimeRangeFilterable
           return config[:human_name] if range == config[:calculate].call
         end
 
-        "#{range.begin.strftime('%B %d, %Y')} - #{range.end.strftime('%B %d, %Y')}"
+        display_end = range.exclude_end? ? range.end - 1.second : range.end
+        "#{range.begin.strftime('%B %d, %Y')} - #{display_end.strftime('%B %d, %Y')}"
       end
     end
 
     def filter_by_time_range(interval, from = nil, to = nil)
       interval = interval&.to_sym
       if interval == :custom
-        from_time = from.present? ? Time.zone.parse(from).beginning_of_day.to_i : 0
-        to_time = to.present? ? Time.zone.parse(to).end_of_day.to_i : 253402300799
-        where(time: from_time..to_time)
+        from_time = from.present? ? Time.zone.parse(from).beginning_of_day.to_f : 0
+        if to.present?
+          to_time = (Time.zone.parse(to).beginning_of_day + 1.day).to_f
+          where(time: from_time...to_time)
+        else
+          where(time: from_time..253402300799)
+        end
       elsif RANGES.key?(interval)
         public_send(interval)
       else

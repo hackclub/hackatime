@@ -239,9 +239,36 @@ module Heartbeatable
         timezone = "UTC"
       end
 
-      day_trunc = Arel.sql("DATE_TRUNC('day', to_timestamp(time) AT TIME ZONE '#{timezone}')")
-      select(day_trunc.as("day_group")).where(time: start_date..end_date).group(day_trunc).duration_seconds
-        .map { |date, duration| [ date.to_date, duration ] }
+      connection = Heartbeat.connection
+      quoted_timezone = connection.quote(timezone)
+      heartbeat_scope = with_valid_timestamps.where.not(time: nil).unscope(:group, :select, :order)
+      previous_heartbeat = heartbeat_scope.where("time < ?", start_date.to_f)
+        .order(time: :desc, id: :desc).limit(1).select(:id, :time)
+      period_heartbeats = heartbeat_scope.where(time: start_date..end_date).select(:id, :time)
+      heartbeat_rows = "(#{previous_heartbeat.to_sql}) UNION ALL (#{period_heartbeats.to_sql})"
+      start_time = connection.quote(start_date.to_f)
+      end_time = connection.quote(end_date.to_f)
+      timeout = Heartbeat.heartbeat_timeout_duration.to_i
+
+      rows = connection.select_all(<<~SQL.squish)
+        WITH timeline AS (
+          SELECT id, time,
+                 DATE_TRUNC('day', to_timestamp(time) AT TIME ZONE #{quoted_timezone}) AS day_group,
+                 LAG(time) OVER (ORDER BY time, id) AS previous_time
+          FROM (#{heartbeat_rows}) daily_heartbeats
+        ), attributed AS (
+          SELECT day_group, time,
+                 CASE WHEN previous_time IS NULL OR previous_time < #{start_time} THEN 0
+                      ELSE LEAST(time - previous_time, #{timeout}) END AS duration
+          FROM timeline
+          WHERE time BETWEEN #{start_time} AND #{end_time}
+        )
+        SELECT day_group, COALESCE(SUM(duration), 0)::integer AS duration
+        FROM attributed
+        GROUP BY day_group
+      SQL
+
+      rows.map { |row| [ row.fetch("day_group").to_date, row.fetch("duration").to_i ] }
     end
 
     def daily_activity_summary_rows(scope:, timezone:)
@@ -269,7 +296,7 @@ module Heartbeatable
         SELECT local_date,
                project,
                ai_model,
-               COALESCE(SUM(duration), 0)::integer AS duration,
+               COALESCE(SUM(duration), 0) AS duration,
                COALESCE(SUM(ai_input_tokens), 0)::bigint AS ai_input_tokens,
                COUNT(ai_input_tokens)::integer AS ai_input_token_count,
                COALESCE(SUM(ai_output_tokens), 0)::bigint AS ai_output_tokens,
@@ -295,13 +322,23 @@ module Heartbeatable
       capped_durations = with_capped_duration(heartbeat_gaps)
 
       sql = <<~SQL.squish
-        SELECT bucket, COALESCE(SUM(duration), 0)::integer AS duration
+        SELECT bucket, COALESCE(SUM(duration), 0) AS duration,
+               MIN(duration_end) FILTER (WHERE duration > 0) AS first_contribution
         FROM (#{capped_durations.to_sql}) attributed_durations
         WHERE bucket IS NOT NULL AND bucket <> ''
         GROUP BY bucket
+        ORDER BY first_contribution NULLS LAST, bucket
       SQL
 
-      connection.select_all(sql).each_with_object({}) { |row, hash| hash[row["bucket"]] = row["duration"].to_i }
+      # Round cumulative durations in first-contribution order, not alphabetic
+      # bucket order, so any fractional remainder follows the event timeline
+      # instead of systematically favoring a language/project name.
+      running_duration = 0.0
+      connection.select_all(sql).each_with_object({}) do |row, hash|
+        previous_total = running_duration.round(half: :even)
+        running_duration += row["duration"].to_f
+        hash[row["bucket"]] = running_duration.round(half: :even) - previous_total
+      end
     end
 
     # With async: true, a grouped scope's query runs on the async query

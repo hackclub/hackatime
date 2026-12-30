@@ -17,6 +17,26 @@ class Api::V1::My::HeartbeatsControllerTest < ActionDispatch::IntegrationTest
     assert_equal [ heartbeat.id ], response.parsed_body.fetch("heartbeats").pluck("id")
   end
 
+  test "index default end boundary excludes the following day's midnight heartbeat" do
+    user = create(:user)
+    today = create(:heartbeat, user:, source_type: :direct_entry,
+      time: Time.utc(2026, 12, 27, 23, 59, 59.5).to_f, project: "time-boundary")
+    tomorrow = create(:heartbeat, user:, source_type: :direct_entry,
+      time: Time.utc(2026, 12, 28, 0, 0, 0).to_f, project: "time-boundary")
+    access_token = create_oauth_access_token(user, scopes: "profile read")
+
+    Time.use_zone("UTC") do
+      travel_to Time.utc(2026, 12, 27, 12) do
+        get "/api/v1/my/heartbeats", headers: { "Authorization" => "Bearer #{access_token.token}" }
+
+        assert_response :success
+        ids = response.parsed_body.fetch("heartbeats").pluck("id")
+        assert_includes ids, today.id
+        assert_not_includes ids, tomorrow.id
+      end
+    end
+  end
+
   test "index rejects OAuth access token without read scope" do
     user = create(:user)
     access_token = create_oauth_access_token(user, scopes: "profile")

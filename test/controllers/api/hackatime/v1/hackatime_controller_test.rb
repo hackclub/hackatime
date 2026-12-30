@@ -527,6 +527,30 @@ class Api::Hackatime::V1::HackatimeControllerTest < ActionDispatch::IntegrationT
     assert_response :unauthorized
   end
 
+  test "legacy last seven days stats use seven calendar days and include the final fractional second" do
+    user = create(:user, timezone: "UTC")
+    api_key = create(:api_key, user: user, name: "primary")
+
+    Time.use_zone("UTC") do
+      travel_to Time.utc(2026, 12, 27, 12) do
+        create(:heartbeat, user:, source_type: :direct_entry, category: "coding",
+          time: Time.utc(2026, 12, 27, 23, 58, 59.5).to_f, project: "last-seven-days")
+        create(:heartbeat, user:, source_type: :direct_entry, category: "coding",
+          time: Time.utc(2026, 12, 27, 23, 59, 59.5).to_f, project: "last-seven-days")
+        create(:heartbeat, user:, source_type: :direct_entry, category: "coding",
+          time: Time.utc(2026, 12, 28, 0, 0, 0).to_f, project: "last-seven-days")
+
+        get "/api/hackatime/v1/users/current/stats/last_7_days",
+          headers: { "Authorization" => "Bearer #{api_key.token}" }
+
+        assert_response :success
+        body = response.parsed_body.fetch("data")
+        assert_equal 60, body.fetch("total_seconds")
+        assert_equal Time.utc(2026, 12, 21).iso8601, body.fetch("start")
+      end
+    end
+  end
+
   private
 
   def create_oauth_access_token(user)

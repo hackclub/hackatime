@@ -14,7 +14,7 @@ class DashboardStatsTest < ActiveSupport::TestCase
     ActiveJob::Base.queue_adapter = @original_queue_adapter
   end
 
-  test "raw filter options are cached per user" do
+  test "raw filter options are cached per user and heartbeat generation" do
     with_memory_cache_store do
       Rails.cache.clear
 
@@ -30,8 +30,53 @@ class DashboardStatsTest < ActiveSupport::TestCase
       second = stats.live_raw_filter_options
 
       assert_equal [ "alpha" ], first.fetch(:project)
-      assert_equal [ "alpha" ], second.fetch(:project)
-      assert_equal [ "ruby" ], second.fetch(:language)
+      assert_equal [ "alpha", "beta" ], second.fetch(:project)
+      assert_equal [ "javascript", "ruby" ], second.fetch(:language)
+    end
+  end
+
+  test "filtered dashboard cache invalidates when heartbeat generation advances" do
+    with_memory_cache_store do
+      Rails.cache.clear
+      user = create(:user)
+      stats = build_stats(user, params: { interval: "custom", from: "2026-04-14", to: "2026-04-14" })
+
+      travel_to Time.utc(2026, 4, 14, 12, 0, 0) do
+        create_heartbeat(user, project: "alpha", language: "ruby", editor: "vscode", operating_system: "macos", category: "coding")
+        travel 1.minute
+        create_heartbeat(user, project: "alpha", language: "ruby", editor: "vscode", operating_system: "macos", category: "coding")
+        first = stats.filterable_dashboard_data
+
+        travel 1.minute
+        create_heartbeat(user, project: "beta", language: "javascript", editor: "zed", operating_system: "linux", category: "coding")
+        second = stats.filterable_dashboard_data
+
+        assert_equal 60, first[:total_time]
+        assert_equal 120, second[:total_time]
+        assert_equal [ "alpha", "beta" ], second[:project]
+      end
+    end
+  end
+
+  test "activity graph live cache invalidates when heartbeat generation advances" do
+    with_memory_cache_store do
+      Rails.cache.clear
+      user = create(:user)
+      stats = build_stats(user)
+
+      travel_to Time.utc(2026, 4, 14, 12, 0, 0) do
+        create_heartbeat(user, project: "alpha", language: "ruby", editor: "vscode", operating_system: "macos", category: "coding")
+        travel 1.minute
+        create_heartbeat(user, project: "alpha", language: "ruby", editor: "vscode", operating_system: "macos", category: "coding")
+        first = stats.live_activity_graph_data
+
+        travel 1.minute
+        create_heartbeat(user, project: "alpha", language: "ruby", editor: "vscode", operating_system: "macos", category: "coding")
+        second = stats.live_activity_graph_data
+
+        assert_equal 60, first[:duration_by_date]["2026-04-14"]
+        assert_equal 120, second[:duration_by_date]["2026-04-14"]
+      end
     end
   end
 
@@ -82,6 +127,32 @@ class DashboardStatsTest < ActiveSupport::TestCase
       assert_equal user.heartbeats.count, result[:total_heartbeats]
       assert_equal "alpha", result["top_project"]
       assert_equal [ "alpha", "beta" ], result[:project]
+    end
+  end
+
+  test "weekly project rollups fall back when the user's timezone changes" do
+    with_memory_cache_store do
+      Rails.cache.clear
+      user = create(:user, timezone: "UTC")
+
+      travel_to Time.utc(2026, 4, 13, 1, 30, 0) do
+        create_heartbeat_at(user, "2026-04-13 00:30:00 UTC", project: "alpha", language: "ruby", editor: "vscode", operating_system: "macos", category: "coding")
+        create_heartbeat_at(user, "2026-04-13 00:31:00 UTC", project: "alpha", language: "ruby", editor: "vscode", operating_system: "macos", category: "coding")
+        DashboardRollupRefreshService.new(user: user).call
+
+        utc_total = DashboardRollup.find_by!(user: user, dimension: DashboardRollup::TOTAL_DIMENSION)
+        assert_equal "UTC", utc_total.payload.fetch("timezone")
+
+        user.update!(timezone: "America/Los_Angeles")
+        stats = build_stats(user)
+        def stats.grouped_durations_snapshot(_scope) = raise("expected rollup-backed dashboard path")
+
+        result = stats.filterable_dashboard_data
+
+        assert_equal 60, result[:total_time]
+        assert_equal({ "alpha" => 60 }, result[:weekly_project_stats].fetch("2026-04-06"))
+        assert_not result[:weekly_project_stats].key?("2026-04-13")
+      end
     end
   end
 

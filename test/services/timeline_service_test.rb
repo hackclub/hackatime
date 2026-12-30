@@ -36,6 +36,18 @@ class TimelineServiceTest < ActiveSupport::TestCase
     assert_equal 60, data[:total_coded_time], "the heartbeat before midnight must not contribute"
   end
 
+  test "timeline excludes a heartbeat exactly at the following midnight" do
+    user = create(:user, timezone: "UTC")
+    day_start = DATE.in_time_zone("UTC").beginning_of_day.to_f
+
+    create_heartbeat(user, time: day_start + 23.hours + 59.minutes)
+    create_heartbeat(user, time: day_start + 1.day.to_i)
+
+    service = TimelineService.new(date: DATE, selected_user_ids: [ user.id ])
+    data = service.timeline_data.find { |row| row[:user].id == user.id }
+
+    assert_equal 0, data[:total_coded_time]
+  end
   test "commit_markers uses the user's timezone to pick the day" do
     user = create(:user, timezone: "Asia/Tokyo")
 

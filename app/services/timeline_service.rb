@@ -17,7 +17,7 @@ class TimelineService
     users_by_id.values.map do |user|
       user_tz = user.timezone || "UTC"
       day_start = date.in_time_zone(user_tz).beginning_of_day.to_f
-      day_end = date.in_time_zone(user_tz).end_of_day.to_f
+      day_end = date.in_time_zone(user_tz).end_of_day.to_f.prev_float
 
       hbs = (heartbeats_by_user_id[user.id] || []).select { |hb| hb.time >= day_start && hb.time <= day_end }
       total_coded_time_seconds = hbs.each_cons(2).sum { |a, b| [ b.time - a.time, duration_cap ].min }.to_i
@@ -59,7 +59,7 @@ class TimelineService
   def heartbeats_by_user_id
     @heartbeats_by_user_id ||= Heartbeat.with_excluded
       .where(user_id: users_by_id.keys, deleted_at: nil)
-      .where("time >= ? AND time <= ?", date.beginning_of_day.to_f - 24.hours.to_i, date.end_of_day.to_f + 24.hours.to_i)
+      .where("time >= ? AND time <= ?", date.beginning_of_day.to_f - 24.hours.to_i, (date.end_of_day + 24.hours).to_f.prev_float)
       .select(:id, :user_id, :time, :entity, :project, :editor, :language)
       .order(:user_id, :time).to_a.group_by(&:user_id)
   end

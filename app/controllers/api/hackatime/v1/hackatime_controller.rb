@@ -109,10 +109,10 @@ class Api::Hackatime::V1::HackatimeController < ApplicationController
 
   def stats_last_7_days
     Time.use_zone(@user.timezone) do
-      start_time = (Time.current - 7.days).beginning_of_day
+      start_time = (Time.current - 6.days).beginning_of_day
       end_time = Time.current.end_of_day
 
-      heartbeats = @user.heartbeats.where(time: start_time.to_i..end_time.to_i)
+      heartbeats = @user.heartbeats.where("time >= ? AND time < ?", start_time.to_f, (end_time.to_date + 1).beginning_of_day.to_f)
       total_seconds = heartbeats.duration_seconds.to_i
       days_covered = heartbeats.pluck(:time).map { |ts| Time.at(ts).in_time_zone(@user.timezone).to_date }.uniq.length
       daily_average = days_covered > 0 ? (total_seconds.to_f / days_covered).round(1) : 0

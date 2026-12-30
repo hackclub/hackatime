@@ -16,7 +16,7 @@ class DashboardStats
     interval = params[:interval]
     return build_filterable_dashboard_data(interval) if rollup_eligible?
 
-    key = [ "attributed_dashboard_v1", user, user.heartbeat_cache_version, archived_project_names ] + FILTERS.map { |field| params[field] } + [ interval.to_s, params[:from], params[:to] ]
+    key = [ "attributed_dashboard_v1", user, user.heartbeat_cache_version, dashboard_rollup_generation, archived_project_names ] + FILTERS.map { |field| params[field] } + [ interval.to_s, params[:from], params[:to] ]
     Rails.cache.fetch(key, expires_in: 5.minutes) { build_filterable_dashboard_data(interval) }
   end
 
@@ -72,7 +72,8 @@ class DashboardStats
         config = Heartbeat::RANGES.fetch(interval.to_sym)
         range = config.fetch(:calculate).call
         start_date = range.begin.to_date
-        end_date = [ range.end.to_date, Date.current ].min
+        range_end = range.exclude_end? ? range.end - 1.second : range.end
+        end_date = [ range_end.to_date, Date.current ].min
         [ start_date, end_date, config.fetch(:human_name) ] if start_date <= end_date
       else
         custom_coding_time_average_period(filter_options: filter_options)
@@ -113,7 +114,7 @@ class DashboardStats
 
   def live_raw_filter_options
     archive_key = ActiveSupport::Digest.hexdigest(archived_project_names.to_json)
-    cache_keys = FILTERS.index_with { |field| "user_#{user.id}_dashboard_filter_options_#{field}_#{FILTER_OPTIONS_CACHE_VERSION}_#{archive_key}_#{user.heartbeat_cache_version}" }
+    cache_keys = FILTERS.index_with { |field| "user_#{user.id}_dashboard_filter_options_#{field}_#{FILTER_OPTIONS_CACHE_VERSION}_#{archive_key}_#{user.heartbeat_cache_version}_#{dashboard_rollup_generation}" }
     reverse_lookup = cache_keys.invert
 
     cached = Rails.cache.fetch_multi(*cache_keys.values, expires_in: 15.minutes) do |cache_key|
@@ -216,7 +217,9 @@ class DashboardStats
       grouped_durations: FILTERS.index_with { |field|
         rollup_rows_by_dimension.fetch(field.to_s, []).to_h { |row| [ row.bucket, row.total_seconds ] }
       },
-      weekly_project_stats: rollup_weekly_project_stats(rollup_rows_by_dimension.fetch(WEEKLY_PROJECT_DIMENSION, [])),
+      weekly_project_stats: weekly_project_rollup_valid?(total_row) ?
+        rollup_weekly_project_stats(rollup_rows_by_dimension.fetch(WEEKLY_PROJECT_DIMENSION, [])) :
+        DashboardData::Snapshots.weekly_project_stats(user: user, scope: dashboard_heartbeats),
       coding_rhythm: aggregate_rollup_coding_rhythm
     }
   end
@@ -259,8 +262,12 @@ class DashboardStats
     DashboardData::Snapshots.coding_rhythm_snapshot(user: user, scope: dashboard_heartbeats)
   end
 
+  def weekly_project_rollup_valid?(total_row)
+    total_row.payload.is_a?(Hash) && total_row.payload["timezone"] == user.timezone
+  end
+
   def aggregate_rollup_stale?(total_row)
-    rollups_dirty? ||
+    rollups_dirty? || !weekly_project_rollup_valid?(total_row) ||
       rollup_time_fingerprint(total_row.source_max_heartbeat_time) != rollup_source_max_heartbeat_time
   end
 
@@ -321,6 +328,8 @@ class DashboardStats
 
   def archived_project_names = @archived_project_names ||= user.project_repo_mappings.archived.order(:project_name).pluck(:project_name)
   def dashboard_heartbeats = user.heartbeats_excluding_archived_projects
+
+  def dashboard_rollup_generation = user.dashboard_rollup_cache_version
 
   def rollups_dirty?
     return @rollups_dirty if defined?(@rollups_dirty)

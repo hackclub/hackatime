@@ -80,7 +80,7 @@ class StaticPagesControllerTest < ActionDispatch::IntegrationTest
       assert_equal(
         {
           "2026-04-13" => {
-            "alpha" => 60,
+            "alpha" => 180,
             "beta" => 120
           },
           "2026-04-06" => {
@@ -96,7 +96,7 @@ class StaticPagesControllerTest < ActionDispatch::IntegrationTest
 
       assert_equal "2025-04-14", activity_graph["start_date"]
       assert_equal "2026-04-14", activity_graph["end_date"]
-      assert_equal 300, activity_graph["duration_by_date"]["2026-04-13"]
+      assert_equal 420, activity_graph["duration_by_date"]["2026-04-13"]
       assert_equal "(GMT+00:00) UTC", coding_rhythm["timezone_label"]
       assert_equal 420, coding_rhythm["duration_by_slot"]["1-10"]
     end

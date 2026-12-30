@@ -1,6 +1,23 @@
 require "test_helper"
 
 class Api::V1::StatsControllerTest < ActionDispatch::IntegrationTest
+  test "aggregate stats default end boundary includes the final fractional second of today" do
+    admin_api_key = create_admin_api_key
+    user = create(:user, username: "agg_#{SecureRandom.hex(3)}")
+
+    Time.use_zone("UTC") do
+      travel_to Time.utc(2026, 12, 27, 12) do
+        create_heartbeat(user:, time: Time.utc(2026, 12, 27, 23, 58, 59.5).to_f, project: "final-day", category: "coding")
+        create_heartbeat(user:, time: Time.utc(2026, 12, 27, 23, 59, 59.5).to_f, project: "final-day", category: "coding")
+        create_heartbeat(user:, time: Time.utc(2026, 12, 28, 0, 0, 0).to_f, project: "next-day", category: "coding")
+
+        get "/api/v1/stats", params: { username: user.username }, headers: { "Authorization" => "Bearer #{admin_api_key.token}" }
+
+        assert_response :success
+        assert_equal "60", response.body
+      end
+    end
+  end
   test "user_stats total_seconds matches full summary total for the same filters" do
     user = create(:user, username: "stats_user_#{SecureRandom.hex(3)}")
 
@@ -29,6 +46,22 @@ class Api::V1::StatsControllerTest < ActionDispatch::IntegrationTest
     assert_equal summary_total, total_only
   end
 
+  test "user_stats default end boundary includes the final fractional second of today" do
+    user = create(:user, username: "stats_user_#{SecureRandom.hex(3)}", allow_public_stats_lookup: true)
+
+    Time.use_zone("UTC") do
+      travel_to Time.utc(2026, 12, 27, 12) do
+        create_heartbeat(user:, time: Time.utc(2026, 12, 27, 23, 58, 59.5).to_f, project: "Galactic_war", category: "coding")
+        create_heartbeat(user:, time: Time.utc(2026, 12, 27, 23, 59, 59.5).to_f, project: "Galactic_war", category: "coding")
+
+        get "/api/v1/users/#{user.username}/stats"
+
+        assert_response :success
+        assert_equal 60, response.parsed_body.dig("data", "total_seconds")
+      end
+    end
+  end
+
   test "user_stats with project filter does not load heartbeat records" do
     user = create(:user, username: "stats_user_#{SecureRandom.hex(3)}")
     create_heartbeat(user:, time: Time.utc(2025, 12, 15, 10, 0, 0).to_f, project: "Galactic_war", category: "coding")
@@ -50,6 +83,25 @@ class Api::V1::StatsControllerTest < ActionDispatch::IntegrationTest
     assert_equal 0, instantiated_heartbeats
   ensure
     ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
+  end
+
+  test "user_spans default end boundary excludes the following day's midnight heartbeat" do
+    user = create(:user, username: "spans_user_#{SecureRandom.hex(3)}", allow_public_stats_lookup: true)
+
+    Time.use_zone("UTC") do
+      travel_to Time.utc(2026, 12, 27, 12) do
+        create_heartbeat(user:, time: Time.utc(2026, 12, 27, 23, 58, 59.5).to_f, project: "Galactic_war", category: "coding")
+        create_heartbeat(user:, time: Time.utc(2026, 12, 27, 23, 59, 59.5).to_f, project: "Galactic_war", category: "coding")
+        create_heartbeat(user:, time: Time.utc(2026, 12, 28, 0, 0, 0).to_f, project: "Galactic_war", category: "coding")
+
+        get "/api/v1/users/#{user.username}/heartbeats/spans"
+
+        assert_response :success
+        spans = response.parsed_body.fetch("spans")
+        assert_equal 1, spans.length
+        assert_equal Time.utc(2026, 12, 27, 23, 59, 59.5).to_f, spans.first.fetch("end_time")
+      end
+    end
   end
 
   test "user_spans rejects anonymous request when target user has disabled public stats" do

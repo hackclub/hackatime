@@ -24,6 +24,39 @@ class ProgrammingGoalsProgressServiceTest < ActiveSupport::TestCase
     end
   end
 
+  test "day goal includes heartbeats in the final fractional second" do
+    user = create(:user, timezone: "UTC")
+    create(:goal, user: user, period: "day", target_seconds: 10)
+
+    Time.use_zone("UTC") do
+      travel_to Time.utc(2026, 1, 14, 12) do
+        [ 58.5, 59.5 ].each do |second|
+          create(:heartbeat, user:, time: Time.utc(2026, 1, 14, 23, 59, second).to_f,
+            category: "coding", project: "alpha", source_type: :test_entry)
+        end
+
+        progress = ProgrammingGoalsProgressService.new(user: user).call.first
+
+        assert_equal 1, progress[:tracked_seconds]
+      end
+    end
+  end
+
+  test "day goal does not credit the following midnight to the previous day" do
+    user = create(:user, timezone: "UTC")
+    create(:goal, user: user, period: "day", target_seconds: 10)
+
+    travel_to Time.utc(2026, 1, 14, 12, 0, 0) do
+      create(:heartbeat, user:, time: Time.utc(2026, 1, 14, 23, 59, 0).to_f,
+        category: "coding", project: "alpha", source_type: :test_entry)
+      create(:heartbeat, user:, time: Time.utc(2026, 1, 15, 0, 0, 0).to_f,
+        category: "coding", project: "alpha", source_type: :test_entry)
+
+      progress = ProgrammingGoalsProgressService.new(user: user).call.first
+
+      assert_equal 0, progress[:tracked_seconds]
+    end
+  end
   test "week goal starts on monday" do
     user = create(:user, timezone: "America/New_York")
     create(:goal, user: user, period: "week", target_seconds: 10)

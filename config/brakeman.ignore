@@ -3,48 +3,48 @@
     {
       "warning_type": "SQL Injection",
       "warning_code": 0,
-      "fingerprint": "06ca3650eaeb8d28e062c1c6dcbeab95fb2ccd0c5bb49165ad469bcb6b791d3e",
+      "fingerprint": "3caa4a759d854df539cd89929f876f8ddcb4e3bf967cc51bb37cd281375de9bd",
       "check_name": "SQL",
       "message": "Possible SQL injection",
-      "file": "app/models/concerns/heartbeatable.rb",
-      "line": 175,
+      "file": "app/services/dashboard_data/snapshots.rb",
+      "line": 62,
       "link": "https://brakemanscanner.org/docs/warning_types/sql_injection/",
-      "code": "Arel.sql(\"DATE_TRUNC('day', to_timestamp(time) AT TIME ZONE '#{(user_timezone or \"UTC\")}')\")",
+      "code": "Heartbeat.connection.select_all(\"WITH attributed AS (\\n  SELECT #{fields.map(&:to_sym).map do\n Heartbeat.connection.quote_column_name(field.to_s)\n end.join(\", \")},\\n         CASE WHEN previous_time IS NULL THEN 0\\n              ELSE LEAST(time - previous_time, #{Heartbeat.heartbeat_timeout_duration.to_i}) END AS duration\\n  FROM (\\n    SELECT #{fields.map(&:to_sym).map do\n Heartbeat.connection.quote_column_name(field.to_s)\n end.join(\", \")}, time,\\n           LAG(time) OVER (ORDER BY time, id) AS previous_time\\n    FROM (#{scope.with_valid_timestamps.unscope(:group, :select, :order).select(:id, :time, *fields.map(&:to_sym)).to_sql}) dashboard_dimension_timeline\\n  ) heartbeat_gaps\\n), grouped AS (\\n  SELECT CASE #{fields.map(&:to_sym).each_with_index.map do\n \"WHEN GROUPING(#{fields.map(&:to_sym).map do\n Heartbeat.connection.quote_column_name(field.to_s)\n end[index]}) = 0 THEN '#{field}'\"\n end.join(\" \")} END AS dimension,\\n         CASE #{fields.map(&:to_sym).each_with_index.map do\n \"WHEN GROUPING(#{fields.map(&:to_sym).map do\n Heartbeat.connection.quote_column_name(field.to_s)\n end[index]}) = 0 THEN #{fields.map(&:to_sym).map do\n Heartbeat.connection.quote_column_name(field.to_s)\n end[index]}::text\"\n end.join(\" \")} END AS bucket,\\n         COALESCE(SUM(duration), 0) AS duration\\n  FROM attributed\\n  GROUP BY GROUPING SETS (#{fields.map(&:to_sym).map do\n \"(#{Heartbeat.connection.quote_column_name(field.to_s)})\"\n end.join(\", \")})\\n)\\nSELECT dimension, bucket, duration\\nFROM grouped\\nWHERE bucket IS NOT NULL AND bucket <> ''\\nORDER BY dimension, bucket\\n\".squish)",
       "render_path": null,
       "location": {
         "type": "method",
-        "class": "Heartbeatable",
-        "method": "daily_durations"
+        "class": "DashboardData::Snapshots",
+        "method": "attributed_durations_by_dimensions"
       },
-      "user_input": "user_timezone",
-      "confidence": "Medium",
-      "cwe_id": [
-        89
-      ],
-      "note": ""
-    },
-    {
-      "warning_type": "SQL Injection",
-      "warning_code": 0,
-      "fingerprint": "db41fbf90d0feb7b7c1c11545d498447162cf5e54e091d2ddcfcaba28b2513f6",
-      "check_name": "SQL",
-      "message": "Possible SQL injection",
-      "file": "app/jobs/one_time/generate_unique_heartbeat_hashes_job.rb",
-      "line": 32,
-      "link": "https://brakemanscanner.org/docs/warning_types/sql_injection/",
-      "code": "Heartbeat.where(:id => chunk.map do\n index = 1\nputs(\"Processing heartbeat #{heartbeat.id} (#{1} of #{batch.size})\")\nfield_hash = Heartbeat.generate_fields_hash(heartbeat.attributes)\nputs(\"Field hash: #{Heartbeat.generate_fields_hash(heartbeat.attributes)}\")\n[heartbeat.id, Heartbeat.generate_fields_hash(heartbeat.attributes)]\n end.map(&:first)).update_all(\"fields_hash = CASE #{chunk.map do\n index = 1\nputs(\"Processing heartbeat #{heartbeat.id} (#{1} of #{batch.size})\")\nfield_hash = Heartbeat.generate_fields_hash(heartbeat.attributes)\nputs(\"Field hash: #{Heartbeat.generate_fields_hash(heartbeat.attributes)}\")\n[heartbeat.id, Heartbeat.generate_fields_hash(heartbeat.attributes)]\n end.map do\n \"WHEN id = #{id} THEN '#{hash}'\"\n end.join(\" \")} END\")",
-      "render_path": null,
-      "location": {
-        "type": "method",
-        "class": "OneTime::GenerateUniqueHeartbeatHashesJob",
-        "method": "perform"
-      },
-      "user_input": "Heartbeat.generate_fields_hash(heartbeat.attributes)",
+      "user_input": "Heartbeat.connection.quote_column_name(field.to_s)",
       "confidence": "High",
       "cwe_id": [
         89
       ],
-      "note": ""
+      "note": "False positive: fields are normalised to symbols and strictly allowlisted against DashboardData::Snapshots::GROUPED_DIMENSIONS before SQL construction. Every identifier is quoted with ActiveRecord's quote_column_name; user values such as timezone and timestamps are quoted separately."
+    },
+    {
+      "warning_type": "SQL Injection",
+      "warning_code": 0,
+      "fingerprint": "d631731ab94552b3ce545af400afd061145d1f3c3d6a0e83724d1eb48d21ec0c",
+      "check_name": "SQL",
+      "message": "Possible SQL injection",
+      "file": "app/services/dashboard_data/snapshots.rb",
+      "line": 153,
+      "link": "https://brakemanscanner.org/docs/warning_types/sql_injection/",
+      "code": "Heartbeat.connection.select_all(\"WITH heartbeat_rows AS (\\n  SELECT #{fields.map(&:to_sym).map do\n Heartbeat.connection.quote_column_name(field.to_s)\n end.join(\", \")}, id, time,\\n         (#{\"to_timestamp(time) AT TIME ZONE #{Heartbeat.connection.quote(timezone)}\"})::date AS local_date,\\n         EXTRACT(ISODOW FROM #{\"to_timestamp(time) AT TIME ZONE #{Heartbeat.connection.quote(timezone)}\"})::integer AS weekday,\\n         EXTRACT(HOUR FROM #{\"to_timestamp(time) AT TIME ZONE #{Heartbeat.connection.quote(timezone)}\"})::integer AS hour\\n  FROM (#{scope.with_valid_timestamps.where.not(:time => nil).unscope(:group, :select, :order).select(:id, :time, *fields.map(&:to_sym)).to_sql}) dashboard_timeline\\n), timeline AS (\\n  SELECT #{fields.map(&:to_sym).map do\n Heartbeat.connection.quote_column_name(field.to_s)\n end.join(\", \")}, time, local_date, weekday, hour,\\n         LAG(time) OVER (ORDER BY time, id) AS previous_time\\n  FROM heartbeat_rows\\n), attributed AS (\\n  SELECT #{fields.map(&:to_sym).map do\n Heartbeat.connection.quote_column_name(field.to_s)\n end.join(\", \")}, weekday, hour, local_date, time,\\n         CASE WHEN previous_time IS NULL THEN 0\\n              ELSE LEAST(time - previous_time, #{Heartbeat.heartbeat_timeout_duration.to_i}) END AS duration,\\n         CASE WHEN previous_time IS NULL OR previous_time < #{Heartbeat.connection.quote(activity_start_time.to_f)} THEN 0\\n              ELSE LEAST(time - previous_time, #{Heartbeat.heartbeat_timeout_duration.to_i}) END AS activity_duration\\n  FROM timeline\\n), grouped AS (\\n  SELECT CASE #{((fields.map(&:to_sym).each_with_index.map do\n \"WHEN GROUPING(#{fields.map(&:to_sym).map do\n Heartbeat.connection.quote_column_name(field.to_s)\n end[index]}) = 0 THEN '#{field}'\"\n end << \"WHEN GROUPING(weekday) = 0 THEN 'coding_rhythm'\") << \"WHEN GROUPING(local_date) = 0 THEN 'activity_graph'\").join(\" \")} ELSE 'total' END AS dimension,\\n         CASE #{((fields.map(&:to_sym).each_with_index.map do\n \"WHEN GROUPING(#{fields.map(&:to_sym).map do\n Heartbeat.connection.quote_column_name(field.to_s)\n end[index]}) = 0 THEN #{fields.map(&:to_sym).map do\n Heartbeat.connection.quote_column_name(field.to_s)\n end[index]}::text\"\n end << \"WHEN GROUPING(weekday) = 0 THEN CONCAT(weekday, '-', hour)\") << \"WHEN GROUPING(local_date) = 0 THEN local_date::text\").join(\" \")} ELSE NULL::text END AS bucket,\\n         CASE WHEN GROUPING(local_date) = 0\\n              THEN COALESCE(SUM(activity_duration) FILTER (WHERE time BETWEEN #{Heartbeat.connection.quote(activity_start_time.to_f)} AND #{Heartbeat.connection.quote(activity_end_time.to_f)}), 0)\\n              ELSE COALESCE(SUM(duration), 0) END AS duration,\\n         COUNT(*)::integer AS heartbeats,\\n         MAX(time) AS max_time,\\n         MIN(time) FILTER (WHERE duration > 0) AS first_contribution\\n  FROM attributed\\n  GROUP BY GROUPING SETS (#{fields.map(&:to_sym).map do\n \"(#{Heartbeat.connection.quote_column_name(field.to_s)})\"\n end.join(\", \")})\\n  HAVING GROUPING(local_date) = 1 OR BOOL_OR(time BETWEEN #{Heartbeat.connection.quote(activity_start_time.to_f)} AND #{Heartbeat.connection.quote(activity_end_time.to_f)})\\n)\\nSELECT dimension, bucket, duration, heartbeats, max_time, first_contribution\\nFROM grouped\\nWHERE dimension = 'total' OR (bucket IS NOT NULL AND bucket <> '')\\nORDER BY dimension, first_contribution NULLS LAST, bucket\\n\".squish)",
+      "render_path": null,
+      "location": {
+        "type": "method",
+        "class": "DashboardData::Snapshots",
+        "method": "attributed_dashboard_snapshot"
+      },
+      "user_input": "Heartbeat.connection.quote_column_name(field.to_s)",
+      "confidence": "High",
+      "cwe_id": [
+        89
+      ],
+      "note": "False positive: fields are normalised to symbols and strictly allowlisted against DashboardData::Snapshots::GROUPED_DIMENSIONS before SQL construction. Every identifier is quoted with ActiveRecord's quote_column_name; user values such as timezone and timestamps are quoted separately."
     }
   ],
   "brakeman_version": "7.0.2"

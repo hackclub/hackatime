@@ -441,7 +441,9 @@
                     {#if tooltipItems.length > 1}
                       <div class="lc-tooltip-separator"></div>
                       <div class="lc-tooltip-item-root">
-                        <div class="lc-tooltip-item-label label">total</div>
+                        <div class="lc-tooltip-item-label label">
+                          combined project time
+                        </div>
                         <div
                           class="lc-tooltip-item-value value"
                           data-align="right"
