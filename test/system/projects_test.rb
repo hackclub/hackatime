@@ -6,6 +6,36 @@ class ProjectsTest < ApplicationSystemTestCase
     sign_in_as(@user)
   end
 
+  test "project files view excludes terminal-wakatime and AI-session heartbeats" do
+    project_name = "file-filter-project"
+    start_time = 3.minutes.ago.to_f
+
+    create_project_file_heartbeat(
+      project_name, "src/main.rb", start_time,
+      user_agent: "wakatime/v2.15.0 (darwin-arm64) go1.26.3 vscode-wakatime/30.2.1"
+    )
+    create_project_file_heartbeat(
+      project_name, "terminal-command", start_time + 60,
+      user_agent: "wakatime/v2.15.0 (darwin-arm64) go1.26.3 zsh/5.9 terminal-wakatime/1.1.5"
+    )
+    create_project_file_heartbeat(
+      project_name, "ai-session-file.rb", start_time + 120,
+      ai_session: "session-123",
+      user_agent: "wakatime/v2.15.0 (darwin-arm64) go1.26.3 vscode-wakatime/30.2.1"
+    )
+    create_project_file_heartbeat(
+      project_name, "src/main.rb", start_time + 180,
+      user_agent: "wakatime/v2.15.0 (darwin-arm64) go1.26.3 vscode-wakatime/30.2.1"
+    )
+
+    visit my_project_path(project_name: project_name)
+
+    assert_text "src/main.rb"
+    assert_no_text "terminal-command"
+    assert_no_text "ai-session-file.rb"
+    assert_text "1 shown · 1 total"
+  end
+
   test "shows active projects by default and archived projects when toggled" do
     create_project_heartbeats(@user, "active-project", started_at: 2.days.ago.noon)
 
@@ -84,6 +114,20 @@ class ProjectsTest < ApplicationSystemTestCase
       category: "coding",
       time: (started_at + 30.minutes).to_i,
       source_type: :test_entry
+    )
+  end
+
+  def create_project_file_heartbeat(project_name, entity, time, **attributes)
+    create(
+      :heartbeat,
+      {
+        user: @user,
+        project: project_name,
+        entity: entity,
+        type: "file",
+        category: "coding",
+        time: time
+      }.merge(attributes)
     )
   end
 end
