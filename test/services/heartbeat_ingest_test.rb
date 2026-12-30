@@ -112,6 +112,51 @@ class HeartbeatIngestTest < ActiveSupport::TestCase
     assert_equal "coding", user.heartbeats.sole.category
   end
 
+  test "heartbeat ingest stores trimmed lowercase categories" do
+    user = create(:user)
+    time = 1_700_000_000.0
+
+    HeartbeatIngest.call(user:, mode: :direct, heartbeats: [
+      { category: " Writing Docs\t", entity: "README.md", time:, type: "file" },
+      { category: "AI_Coding", entity: "main.rb", time: time + 1, type: "file" },
+      { category: "  ", entity: "github.com", time: time + 2, type: "domain" }
+    ])
+    HeartbeatIngest.call(user:, mode: :import, heartbeats: [ { category: "Debugging", entity: "main.rb", time: time + 3, type: "file" } ])
+
+    assert_equal [ "writing docs", "ai coding", "browsing", "debugging" ], user.heartbeats.order(:time).pluck(:category)
+  end
+
+  test "normalizing stored categories keeps resends and re-imports deduplicated" do
+    user = create(:user)
+    time = 1_700_000_000.0
+    direct = { category: "Coding", entity: "main.rb", plugin: "vscode/1.0.0", project: "app", time:, type: "file" }
+    HeartbeatIngest.call(user:, mode: :direct, heartbeats: [ direct ])
+    resent = user.heartbeats.sole
+    # As stored before ingest normalized categories.
+    resent.update_columns(category: "Coding", fields_hash: Heartbeat.generate_fields_hash(resent.attributes.merge("category" => "Coding")))
+
+    # Stored with the client-reported "Lua" before the "Luau" override, so a
+    # re-import only matches it through the legacy alias.
+    imported = { category: "Coding", entity: "/home/dev/main.luau", language: "Lua", project: "vm", time: time + 60, type: "file" }
+    legacy = create_legacy_imported_heartbeat(user, imported)
+
+    copy = create(:heartbeat, user:, category: "Coding", entity: "copy.rb", time: time + 120, type: "file")
+    canonical = create(:heartbeat, user:, category: "coding", entity: "copy.rb", time: time + 120, type: "file")
+
+    result = Heartbeat.normalize_stored_category!("Coding")
+
+    assert_equal({ changed: 3, soft_deleted: 1 }, result)
+    assert_equal [ "coding" ], Heartbeat.with_deleted.with_excluded.where(user:).distinct.pluck(:category)
+    assert_not_nil Heartbeat.with_deleted.find(copy.id).deleted_at
+    assert_nil canonical.reload.deleted_at
+    assert_equal 0, Heartbeat.normalize_stored_category!("Coding")[:changed]
+    assert_no_difference("Heartbeat.with_deleted.count") do
+      assert_equal 1, HeartbeatIngest.call(user:, mode: :direct, heartbeats: [ direct ]).duplicate_count
+      assert_equal 1, HeartbeatIngest.call(user:, mode: :import, heartbeats: [ imported ]).duplicate_count
+    end
+    assert_nil legacy.reload.deleted_at
+  end
+
   test "direct heartbeat ingest uses the HTTP user agent when the body omits it" do
     user = create(:user)
     user_agent = "wakatime/v1.0.0 (linux-x86_64) go1.0.0 zed/1.0.0"

@@ -114,7 +114,7 @@ class HeartbeatIngest
     language_from_placeholder = attrs[:language] == LAST_LANGUAGE_SENTINEL
     resolve_placeholders!(attrs, placeholder_state)
 
-    attrs[:category] = default_category(attrs[:category], type: attrs[:type])
+    attrs[:category] = Heartbeat.normalize_category(attrs[:category], type: attrs[:type])
     attrs[:user_agent] = attrs[:user_agent].presence || attrs.delete(:plugin).presence || @request_context[:user_agent].presence
     parsed_ua = WakatimeUserAgentParser.parse(attrs[:user_agent], category: attrs[:category])
     editor = parsed_ua[:editor].presence || attrs[:editor].presence
@@ -250,6 +250,7 @@ class HeartbeatIngest
     normalized[:fields_hash] = import_fields_hash(model_attributes, source: hb)
     normalized[:compatible_fields_hashes] = [
       legacy_import_fields_hash(hb, user_agent_info:, resolved_user_agent:, normalized_time: normalized[:time]),
+      legacy_import_fields_hash(hb, user_agent_info:, resolved_user_agent:, normalized_time: normalized[:time], category: normalized[:category]),
       *unresolved_import_fields_hashes(hb, user_agent_info:, machine_name:, placeholders:, normalized_time: normalized[:time])
     ].uniq - [ normalized[:fields_hash] ]
     update_placeholder_state!(normalized, placeholder_state)
@@ -270,7 +271,8 @@ class HeartbeatIngest
 
   def imported_attributes(hb, user_agent_info:, machine_name:, placeholders:)
     resolved_user_agent = hb[:user_agent].presence || user_agent_info[:value].presence || hb[:user_agent_id].presence
-    parsed_user_agent = parse_user_agent(resolved_user_agent, category: hb[:category])
+    category = Heartbeat.normalize_category(hb[:category], type: hb[:type])
+    parsed_user_agent = parse_user_agent(resolved_user_agent, category:)
     derived_ai_editor = parsed_user_agent[:editor].presence if parsed_user_agent[:ai_model].present?
 
     attrs = {
@@ -286,7 +288,7 @@ class HeartbeatIngest
       time: normalize_heartbeat_time(hb[:time]),
       entity: hb[:entity],
       type: hb[:type],
-      category: hb[:category].presence,
+      category:,
       project: placeholders[:project],
       language: placeholders[:language],
       editor: derived_ai_editor || hb[:editor].presence || user_agent_info[:editor].presence || parsed_user_agent[:editor].presence,
@@ -305,7 +307,6 @@ class HeartbeatIngest
       source_type: Heartbeat.source_types.fetch("wakapi_import")
     }
     attrs[:language] = LanguageUtils.fill_missing_language(attrs[:language], entity: attrs[:entity], editor: attrs[:editor], type: attrs[:type])
-    attrs[:category] = default_category(attrs[:category], type: attrs[:type])
     attrs
   end
 
@@ -332,14 +333,16 @@ class HeartbeatIngest
   # Import normalization is part of the persisted dedup contract. Keep the
   # pre-parity hash as a lookup alias so re-importing an old dump cannot mint a
   # second row merely because canonical category, project or UA values changed.
-  def legacy_import_fields_hash(hb, user_agent_info:, resolved_user_agent:, normalized_time:)
+  # heartbeats:normalize_categories rehashed such rows with the normalized
+  # category, so callers also look the alias up with that category.
+  def legacy_import_fields_hash(hb, user_agent_info:, resolved_user_agent:, normalized_time:, category: hb[:category] || "coding")
     legacy_user_agent = legacy_parse_user_agent(resolved_user_agent)
     Heartbeat.generate_fields_hash(
       user_id: @user.id,
       time: normalized_time,
       entity: hb[:entity],
       type: hb[:type],
-      category: hb[:category] || "coding",
+      category:,
       project: hb[:project],
       language: LanguageUtils.legacy_fill_missing_language(hb[:language], entity: hb[:entity]),
       editor: hb[:editor].presence || user_agent_info[:editor].presence || legacy_user_agent[:editor].presence,
@@ -431,13 +434,6 @@ class HeartbeatIngest
     return { editor: nil, os: nil, ai_model: nil } if user_agent.blank?
     parsed = WakatimeUserAgentParser.parse(user_agent, category:)
     { editor: parsed[:editor].presence, os: parsed[:os].presence, ai_model: parsed[:ai_model].presence }
-  end
-
-  def default_category(category, type:)
-    return category if category.present?
-    return "browsing" if %w[domain url].include?(type)
-
-    "coding"
   end
 
   # `<<LAST_PROJECT>>` stays persisted by design, but language and branch need
