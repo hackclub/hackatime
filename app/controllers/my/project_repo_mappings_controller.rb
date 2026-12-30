@@ -66,6 +66,7 @@ class My::ProjectRepoMappingsController < InertiaController
       is_shared: mapping&.public_shared_at.present?,
       share_url: share_url,
       merged_projects: merged_projects,
+      shared_projects: current_user.project_repo_mappings.where.not(public_shared_at: nil).pluck(:project_name),
       merge_candidates: InertiaRails.defer(group: "merge") {
         current_user.heartbeats.distinct_values(:project).compact_blank - (merges.keys - merged_projects) - [ project_name ]
       },
@@ -85,13 +86,19 @@ class My::ProjectRepoMappingsController < InertiaController
 
   def merge
     names = Array(params[:merged_projects]).map(&:to_s).uniq
-    wanted = [ @project_repo_mapping.project_name, *names ]
-    if (wanted - current_user.heartbeats.where(project: wanted).distinct.pluck(:project)).any?
-      return redirect_back fallback_location: my_projects_path, alert: "That project doesn't exist."
+    target, *merged = current_user.project_names_for(@project_repo_mapping.project_name)
+    added = names - [ target, *merged ]
+    # Removals are never checked, and neither is an existing group's target, so
+    # hidden heartbeats cannot stop anyone splitting it.
+    required = added.any? && merged.empty? ? [ target, *added ] : added
+    if (required - current_user.heartbeats.where(project: required).distinct.pluck(:project)).any?
+      return redirect_back fallback_location: my_projects_path, alert: "Couldn't save. A selected project has no logged time."
     end
 
     @project_repo_mapping.replace_merged_projects!(names)
-    redirect_back fallback_location: my_projects_path, notice: "Merged projects updated."
+    included = current_user.project_names_for(target).drop(1)
+    notice = included.any? ? "#{target} now includes #{included.to_sentence}." : "#{target} no longer includes other projects."
+    redirect_back fallback_location: my_projects_path, notice: notice
   rescue ActiveRecord::RecordInvalid => e
     redirect_back fallback_location: my_projects_path, alert: e.record.errors.full_messages.to_sentence
   end

@@ -199,6 +199,7 @@ export type ProjectShowProps = {
   share_url?: string | null;
   merged_projects: string[];
   merge_candidates?: string[];
+  shared_projects: string[];
   interval?: string | null;
   from?: string | null;
   to?: string | null;

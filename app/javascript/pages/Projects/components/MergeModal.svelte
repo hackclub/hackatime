@@ -1,6 +1,6 @@
 <script lang="ts">
   import { encodeProjectName } from "../encodeProjectName";
-  import { router } from "@inertiajs/svelte";
+  import { Form } from "@inertiajs/svelte";
   import { untrack } from "svelte";
   import Button from "../../../components/Button.svelte";
   import Modal from "../../../components/Modal.svelte";
@@ -12,43 +12,43 @@
     projectName,
     isShared,
     mergedProjects,
+    sharedProjects,
     candidates = [],
   }: {
     open: boolean;
     projectName: string;
     isShared: boolean;
     mergedProjects: string[];
+    sharedProjects: string[];
     candidates?: string[];
   } = $props();
 
   let selected = $state<string[]>([]);
-  let saving = $state(false);
+
+  // Merging a shared project turns its own link off.
+  const losingLinks = $derived(
+    selected.filter((name) => sharedProjects.includes(name)),
+  );
+  const description = $derived(
+    [
+      `Time from these projects counts toward ${projectName}.`,
+      isShared &&
+        "Their names, files and branches will appear on its share link.",
+    ]
+      .filter(Boolean)
+      .join(" "),
+  );
 
   // Start from what is saved each time the modal opens.
   $effect(() => {
     if (open) selected = untrack(() => [...mergedProjects]);
   });
-
-  const save = () => {
-    saving = true;
-    router.patch(
-      myProjectRepoMappings.merge.path({
-        projectName: encodeProjectName(projectName),
-      }),
-      { merged_projects: selected },
-      {
-        preserveScroll: true,
-        onSuccess: () => (open = false),
-        onFinish: () => (saving = false),
-      },
-    );
-  };
 </script>
 
 <Modal
   bind:open
   title="Merge projects"
-  description={`Count these as part of ${projectName}.${isShared ? " They'll show on your share link too." : ""}`}
+  {description}
   maxWidth="max-w-md"
   hasBody
   bodyClass="mb-6"
@@ -56,22 +56,38 @@
 >
   {#snippet body()}
     <MultiSelectCombobox
-      label="Projects"
+      label="Projects to merge in"
       placeholder="Search projects"
       emptyText="No other projects"
       options={candidates.map((name) => ({ value: name, label: name }))}
       bind:selected
     />
+    {#if losingLinks.length > 0}
+      <p class="mt-2 text-sm text-yellow">
+        Share links will stop working for: {losingLinks.join(", ")}
+      </p>
+    {/if}
   {/snippet}
 
   {#snippet actions()}
-    <div class="grid w-full grid-cols-2 gap-3">
-      <Button type="button" variant="dark" onclick={() => (open = false)}>
-        Cancel
-      </Button>
-      <Button type="button" variant="primary" disabled={saving} onclick={save}>
-        Save
-      </Button>
-    </div>
+    <Form
+      class="grid w-full grid-cols-2 gap-3"
+      action={myProjectRepoMappings.merge.path({
+        projectName: encodeProjectName(projectName),
+      })}
+      method="patch"
+      transform={() => ({ merged_projects: selected })}
+      options={{ preserveScroll: true }}
+      onSuccess={() => (open = false)}
+    >
+      {#snippet children({ processing })}
+        <Button type="button" variant="dark" onclick={() => (open = false)}>
+          Cancel
+        </Button>
+        <Button type="submit" variant="primary" disabled={processing}>
+          Save
+        </Button>
+      {/snippet}
+    </Form>
   {/snippet}
 </Modal>

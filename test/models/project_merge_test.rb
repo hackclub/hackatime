@@ -63,6 +63,38 @@ class ProjectMergeTest < ActiveSupport::TestCase
     assert_empty loaded
   end
 
+  test "a refresh overlapping a merge does not save the old names" do
+    service = DashboardRollupRefreshService.new(user: @user)
+    original = DashboardData::Snapshots.method(:project_details_snapshot)
+    merged_midway = false
+    # The lambda runs with the module as self, so look the mapping up here.
+    source = mapping("yerba-os")
+    merge_midway = lambda do |scope:|
+      result = original.call(scope:)
+      source.merge_into!("Yerba OS") unless merged_midway
+      merged_midway = true
+      result
+    end
+
+    # Minitest 6 ships without stub.
+    DashboardData::Snapshots.define_singleton_method(:project_details_snapshot, &merge_midway)
+    begin
+      service.call
+    ensure
+      DashboardData::Snapshots.define_singleton_method(:project_details_snapshot, original)
+    end
+
+    assert_equal [ "Yerba OS", "other" ], project_rollups
+  end
+
+  test "Sailors' Log keeps reading recorded names after a merge" do
+    mapping("yerba-os").merge_into!("Yerba OS")
+
+    durations = SailorsLogPollForChangesJob.new.send(:recorded_project_durations, @user)
+
+    assert_equal({ "yerba-os" => 120, "Yerba OS" => 0, "other" => 0 }, durations)
+  end
+
   test "goals naming a merged project follow it" do
     mapping("yerba-os").merge_into!("Yerba OS")
     travel_to Time.at(@start + 3600) do

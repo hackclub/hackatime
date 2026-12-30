@@ -21,6 +21,7 @@
     share_url,
     merged_projects,
     merge_candidates,
+    shared_projects,
     interval = "",
     from = "",
     to = "",
@@ -137,6 +138,7 @@
   projectName={project_name}
   isShared={is_shared}
   mergedProjects={merged_projects}
+  sharedProjects={shared_projects}
   candidates={merge_candidates}
 />
 

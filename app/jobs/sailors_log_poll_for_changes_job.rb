@@ -46,9 +46,7 @@ class SailorsLogPollForChangesJob < ApplicationJob
   def update_sailors_log(sailors_log)
     return [] if sailors_log.user.active_heartbeat_import_run?
 
-    project_durations = DashboardRollup
-      .where(user_id: sailors_log.user.id, dimension: "project", bucket_value_present: true)
-      .pluck(:bucket_value, :total_seconds).to_h
+    project_durations = recorded_project_durations(sailors_log.user)
 
     if project_durations.empty?
       DashboardRollupRefreshJob.schedule_for(sailors_log.user.id, wait: 0.seconds)
@@ -79,6 +77,18 @@ class SailorsLogPollForChangesJob < ApplicationJob
     end
 
     notifications
+  end
+
+  # Rollups count merged projects together, which would announce a milestone
+  # nobody coded, so users with merges are read by recorded name.
+  def recorded_project_durations(user)
+    if user.project_repo_mappings.merged.exists?
+      return user.heartbeats.where.not(project: user.project_repo_mappings.archived.select(:project_name))
+                            .group(:project).duration_seconds
+    end
+
+    DashboardRollup.where(user_id: user.id, dimension: "project", bucket_value_present: true)
+                   .pluck(:bucket_value, :total_seconds).to_h
   end
 
   def ignored_project?(project) = project.blank? || IGNORED_PROJECTS.include?(project)

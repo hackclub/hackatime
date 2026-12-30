@@ -37,6 +37,15 @@ class My::ProjectMergesTest < ActionDispatch::IntegrationTest
     assert_nil projects.dig("Yerba OS", "merged_into")
   end
 
+  test "unmerges even when the target's own heartbeats are hidden" do
+    @user.project_repo_mappings.create!(project_name: "yerba-os").merge_into!("Yerba OS")
+    HeartbeatExclusion.create!(user: @user, kind: :project_deletion, project: "Yerba OS")
+
+    patch merge_my_project_repo_mapping_path(project_name: "Yerba OS"), params: { merged_projects: [] }, as: :json
+
+    assert_empty @user.project_repo_mappings.merges
+  end
+
   test "refuses to merge into a project that does not exist" do
     patch merge_my_project_repo_mapping_path(project_name: "yerba-os"), params: { merged_projects: [ "nope" ] }
 
