@@ -9,6 +9,7 @@
     page_title,
     project_name,
     username,
+    merged_projects,
     since_date,
     repo_url,
     total_time_label,
@@ -20,7 +21,12 @@
   }: PublicProjectShowProps = $props();
 
   const subtitle = $derived(
-    since_date ? `${total_time_label} · Since ${since_date}` : null,
+    [
+      since_date && `${total_time_label} · Since ${since_date}`,
+      merged_projects.length > 0 && `Includes ${merged_projects.join(", ")}`,
+    ]
+      .filter(Boolean)
+      .join(" · "),
   );
 </script>
 

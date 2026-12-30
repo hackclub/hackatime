@@ -128,6 +128,12 @@ module Heartbeatable
     # loose index scan steps through a (user_id, column, ...) index one value
     # per probe instead of reading every heartbeat.
     def distinct_values(column)
+      # Merged projects rename this column in a subquery, so no index covers it.
+      # Postgres flattens the subquery, so other columns keep theirs.
+      if column.to_s == "project" && !all.from_clause.empty?
+        return where.not(column => nil).reorder(column).distinct.pluck(column)
+      end
+
       probe = unscope(:select, :order).select(column).order(column).limit(1)
       connection.select_values(<<~SQL)
         WITH RECURSIVE distinct_values(value) AS (

@@ -219,7 +219,8 @@ module Api
               languages: stat.languages || [],
               repo: m&.repo_url,
               repo_mapping_id: m&.id,
-              archived: m&.archived? || false
+              archived: m&.archived? || false,
+              merged_into: m&.merged_into
             }
           end
 

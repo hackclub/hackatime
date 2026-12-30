@@ -348,10 +348,38 @@ class User < ApplicationRecord
   def activity_graph_cache_key(timezone = self.timezone) = "user_#{id}_daily_durations_#{timezone}_#{heartbeat_cache_version}"
 
   # Include in the cache key of any per-user data derived from heartbeats.
-  def heartbeat_cache_version = @heartbeat_cache_version ||= HeartbeatExclusion.cache_versions([ id ]).fetch(id)
+  def heartbeat_cache_version
+    @heartbeat_cache_version ||= begin
+      version = HeartbeatExclusion.cache_versions([ id ]).fetch(id)
+      merges = project_repo_mappings.merges
+      merges.any? ? "#{version}-#{ActiveSupport::Digest.hexdigest(merges.to_json)}" : version
+    end
+  end
+
+  # Heartbeats with merged projects renamed to the project they were merged into,
+  # for views that group by project. To read a single project, filter
+  # +heartbeats+ by #project_names_for instead, which can use the index.
+  def heartbeats_with_merged_projects
+    merges = project_repo_mappings.merges
+    return heartbeats if merges.empty?
+
+    column = Heartbeat.arel_table[:project]
+    renamed = merges.reduce(Arel::Nodes::Case.new(column)) { |node, (from, into)| node.when(from).then(into) }.else(column)
+    columns = (Heartbeat.column_names - [ "project" ]).map { |name| Heartbeat.arel_table[name] }
+    # The inner relation applies the default scopes, so exclusion rules still
+    # match the recorded project name.
+    Heartbeat.unscoped.from(heartbeats.select(*columns, renamed.as("project")), :heartbeats)
+  end
+
+  def project_names_for(project_name) = [ project_name, *project_repo_mappings.where(merged_into: project_name).pluck(:project_name) ]
 
   def heartbeats_excluding_archived_projects
-    heartbeats.where(project: nil).or(heartbeats.where.not(project: project_repo_mappings.archived.select(:project_name)))
+    # Not #or: it compares the two sides' from clauses, which for merged
+    # projects loads every heartbeat.
+    heartbeats_with_merged_projects.where(
+      "heartbeats.project IS NULL OR heartbeats.project NOT IN (?)",
+      project_repo_mappings.archived.select(:project_name)
+    )
   end
 
   def format_extension_text(duration)

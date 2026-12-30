@@ -223,6 +223,7 @@ Rails.application.routes.draw do
         patch :archive
         patch :unarchive
         patch :toggle_share
+        patch :merge
       end
     end
     resources :heartbeats, only: [] do

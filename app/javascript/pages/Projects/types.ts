@@ -1,6 +1,7 @@
 export type ProjectCard = {
   id: string;
   name: string;
+  merged_projects: string[];
   project_key?: string | null;
   url_safe: boolean;
   duration_label: string;

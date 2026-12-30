@@ -10,12 +10,18 @@ class ProjectRepoMapping < ApplicationRecord
     with: %r{\A(https?://[^/]+/[^/]+/[^/]+)\z},
     message: "must be a valid repository URL"
   }, if: :repo_url_required?
+  validates :merged_into, comparison: { other_than: :project_name, message: "can't be the same project" }, allow_nil: true
   validate :repo_host_supported, if: :repo_url_required?
   validate :repo_url_exists, if: :repo_url_verification_required?
 
   scope :active, -> { where(archived_at: nil) }
   scope :archived, -> { where.not(archived_at: nil) }
   scope :all_statuses, -> { unscoped.where(nil) }
+  scope :merged, -> { where.not(merged_into: nil) }
+
+  # { merged project name => name it is shown under }. Targets are never merged
+  # themselves, so one lookup is always enough.
+  def self.merges = merged.order(:project_name).pluck(:project_name, :merged_into).to_h
 
   after_commit :sync_repository, on: [ :create, :update ], if: -> { repo_url_required? && saved_change_to_repo_url? }
 
@@ -24,7 +30,44 @@ class ProjectRepoMapping < ApplicationRecord
   def unarchive! = update_archive_status(nil)
   def archived? = archived_at.present?
 
+  # Shows this project, and anything already merged into it, as +target+.
+  # Heartbeats keep the name they were recorded with, so this is reversible.
+  def merge_into!(target)
+    transaction do
+      # Serialises concurrent merges, which could otherwise chain or loop.
+      User.where(id: user_id).lock.pick(:id)
+      target = user.project_repo_mappings.find_by(project_name: target)&.merged_into || target
+      update!(merged_into: target)
+      user.project_repo_mappings.where(merged_into: project_name).find_each { |child| child.update!(merged_into: target) }
+    end
+    refresh_project_stats
+  end
+
+  # Makes +names+ exactly the projects shown as this one.
+  def replace_merged_projects!(names)
+    transaction do
+      # Locked before reading, so two saves cannot combine their selections.
+      User.where(id: user_id).lock.pick(:id)
+      user.project_repo_mappings.where(merged_into: project_name).where.not(project_name: names).find_each(&:unmerge!)
+      (names - user.project_names_for(project_name)).each do |name|
+        user.project_repo_mappings.find_or_create_by!(project_name: name).merge_into!(project_name)
+      end
+    end
+  end
+
+  def unmerge!
+    update!(merged_into: nil)
+    refresh_project_stats
+  end
+
   private
+
+  # Rollups hold the old project names, so drop them and read live until rebuilt.
+  def refresh_project_stats
+    DashboardRollup.where(user_id: user_id).delete_all
+    DashboardRollupRefreshJob.schedule_for(user_id, wait: 0.seconds)
+    true
+  end
 
   def update_archive_status(archived_at)
     update!(archived_at: archived_at)

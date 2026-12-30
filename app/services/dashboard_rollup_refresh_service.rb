@@ -4,10 +4,18 @@ class DashboardRollupRefreshService < ApplicationService
 
   def initialize(user:)
     @user = user
-    @scope = user.heartbeats_excluding_archived_projects
   end
 
   def call
+    # A merge or unmerge while we read would leave old project names behind.
+    nil until refresh
+  end
+
+  private
+
+  def refresh
+    merges = current_merges
+    @scope = @user.heartbeats_excluding_archived_projects
     now = Time.current
     records = [
       build_record(dimension: DashboardRollup::TOTAL_DIMENSION, bucket: nil,
@@ -53,13 +61,18 @@ class DashboardRollupRefreshService < ApplicationService
     end
 
     DashboardRollup.transaction do
+      # The lock merges take, so none can land between this check and the write.
+      User.where(id: @user.id).lock.pick(:id)
+      return false unless current_merges == merges
+
       DashboardRollup.where(user_id: @user.id).delete_all
       DashboardRollup.insert_all!(records)
     end
     DashboardRollup.clear_dirty(@user.id)
+    true
   end
 
-  private
+  def current_merges = ProjectRepoMapping.uncached { @user.project_repo_mappings.merges }
 
   def build_record(
     dimension:,

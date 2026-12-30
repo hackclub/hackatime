@@ -197,6 +197,9 @@ export type ProjectShowProps = {
   repo_url?: string | null;
   is_shared: boolean;
   share_url?: string | null;
+  merged_projects: string[];
+  merge_candidates?: string[];
+  shared_projects: string[];
   interval?: string | null;
   from?: string | null;
   to?: string | null;
@@ -207,6 +210,7 @@ export type PublicProjectShowProps = {
   page_title: string;
   project_name: string;
   username: string;
+  merged_projects: string[];
   since_date?: string | null;
   repo_url?: string | null;
   total_time_label: string;
