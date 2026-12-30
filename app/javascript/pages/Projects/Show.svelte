@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Deferred } from "@inertiajs/svelte";
+  import Diagram3 from "hcicons-svelte/diagram-3";
   import Share from "hcicons-svelte/share";
   import Button from "../../components/Button.svelte";
   import IntervalSelect from "../Home/signedIn/IntervalSelect.svelte";
@@ -70,6 +71,7 @@
         size="sm"
         onclick={() => (mergeModalOpen = true)}
       >
+        <Diagram3 size={16} class="mr-1.5" />
         Merge
       </Button>
       <Button
@@ -133,6 +135,7 @@
 <MergeModal
   bind:open={mergeModalOpen}
   projectName={project_name}
+  isShared={is_shared}
   mergedProjects={merged_projects}
   candidates={merge_candidates}
 />

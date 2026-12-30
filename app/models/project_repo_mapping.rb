@@ -43,6 +43,16 @@ class ProjectRepoMapping < ApplicationRecord
     refresh_project_stats
   end
 
+  # Makes +names+ exactly the projects shown as this one.
+  def replace_merged_projects!(names)
+    transaction do
+      user.project_repo_mappings.where(merged_into: project_name).where.not(project_name: names).find_each(&:unmerge!)
+      (names - user.project_names_for(project_name)).each do |name|
+        user.project_repo_mappings.find_or_create_by!(project_name: name).merge_into!(project_name)
+      end
+    end
+  end
+
   def unmerge!
     update!(merged_into: nil)
     refresh_project_stats

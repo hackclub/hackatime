@@ -3,6 +3,7 @@
   import { Form, Link } from "@inertiajs/svelte";
   import Archive from "hcicons-svelte/archive";
   import Clock from "hcicons-svelte/clock";
+  import Diagram3 from "hcicons-svelte/diagram-3";
   import Edit from "hcicons-svelte/edit";
   import GithubFill from "hcicons-svelte/github-fill";
   import Reply from "hcicons-svelte/reply";
@@ -85,15 +86,6 @@
       </p>
     </div>
 
-    {#if project.merged_projects.length > 0}
-      <p
-        class="truncate text-sm text-muted"
-        title={project.merged_projects.join(", ")}
-      >
-        Includes {project.merged_projects.join(", ")}
-      </p>
-    {/if}
-
     {#if project.repository?.description}
       <p
         class="line-clamp-2 text-sm leading-relaxed text-surface-content/70 text-pretty"
@@ -163,6 +155,18 @@
   <div
     class="mt-auto flex flex-wrap items-center gap-2 pt-5 text-sm text-surface-content/55"
   >
+    {#if project.merged_projects.length > 0}
+      <p
+        class="{chipClass} min-w-0"
+        title={`Includes ${project.merged_projects.join(", ")}`}
+      >
+        <Diagram3 size={16} class="shrink-0 text-surface-content/50" />
+        <span class="truncate text-surface-content/60"
+          >{project.merged_projects.join(", ")}</span
+        >
+      </p>
+    {/if}
+
     {#if project.repository?.formatted_languages}
       <p class="{chipClass} min-w-0">
         <Terminal size={16} class="text-surface-content/50" />

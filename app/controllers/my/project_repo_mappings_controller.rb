@@ -4,7 +4,7 @@ class My::ProjectRepoMappingsController < InertiaController
   before_action :ensure_current_user
   before_action :require_github_oauth, only: [ :update ]
   before_action :set_project_repo_mapping_for_edit, only: [ :update ]
-  before_action :set_project_repo_mapping, only: [ :archive, :unarchive, :toggle_share, :merge, :unmerge ]
+  before_action :set_project_repo_mapping, only: [ :archive, :unarchive, :toggle_share, :merge ]
 
   def index
     archived = show_archived?
@@ -67,7 +67,7 @@ class My::ProjectRepoMappingsController < InertiaController
       share_url: share_url,
       merged_projects: merged_projects,
       merge_candidates: InertiaRails.defer(group: "merge") {
-        current_user.heartbeats.distinct_values(:project).compact_blank - merges.keys - [ project_name ]
+        current_user.heartbeats.distinct_values(:project).compact_blank - (merges.keys - merged_projects) - [ project_name ]
       },
       interval: selected_interval,
       from: params[:from],
@@ -84,21 +84,16 @@ class My::ProjectRepoMappingsController < InertiaController
   end
 
   def merge
-    into = params[:into].to_s
-    unless current_user.heartbeats.where(project: into).exists?
+    names = Array(params[:merged_projects]).map(&:to_s).uniq
+    wanted = [ @project_repo_mapping.project_name, *names ]
+    if (wanted - current_user.heartbeats.where(project: wanted).distinct.pluck(:project)).any?
       return redirect_back fallback_location: my_projects_path, alert: "That project doesn't exist."
     end
 
-    @project_repo_mapping.merge_into!(into)
-    redirect_to my_project_path(project_name: @project_repo_mapping.merged_into),
-                notice: "Merged #{@project_repo_mapping.project_name} into #{@project_repo_mapping.merged_into}."
+    @project_repo_mapping.replace_merged_projects!(names)
+    redirect_back fallback_location: my_projects_path, notice: "Merged projects updated."
   rescue ActiveRecord::RecordInvalid => e
     redirect_back fallback_location: my_projects_path, alert: e.record.errors.full_messages.to_sentence
-  end
-
-  def unmerge
-    @project_repo_mapping.unmerge!
-    redirect_back fallback_location: my_projects_path, notice: "#{@project_repo_mapping.project_name} is its own project again."
   end
 
   def unarchive

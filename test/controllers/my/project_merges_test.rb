@@ -10,8 +10,8 @@ class My::ProjectMergesTest < ActionDispatch::IntegrationTest
   end
 
   test "merges, redirects the old project page and unmerges" do
-    patch merge_my_project_repo_mapping_path(project_name: "yerba-os"), params: { into: "Yerba OS" }
-    assert_redirected_to my_project_path(project_name: "Yerba OS")
+    patch merge_my_project_repo_mapping_path(project_name: "Yerba OS"), params: { merged_projects: [ "yerba-os" ] }
+    assert_equal({ "yerba-os" => "Yerba OS" }, @user.project_repo_mappings.merges)
 
     get my_project_path(project_name: "yerba-os")
     assert_redirected_to my_project_path(project_name: "Yerba OS")
@@ -19,7 +19,7 @@ class My::ProjectMergesTest < ActionDispatch::IntegrationTest
     get my_project_path(project_name: "Yerba OS")
     assert_inertia_props merged_projects: [ "yerba-os" ]
 
-    patch unmerge_my_project_repo_mapping_path(project_name: "yerba-os")
+    patch merge_my_project_repo_mapping_path(project_name: "Yerba OS"), params: { merged_projects: [] }, as: :json
     assert_empty @user.project_repo_mappings.merges
   end
 
@@ -38,7 +38,7 @@ class My::ProjectMergesTest < ActionDispatch::IntegrationTest
   end
 
   test "refuses to merge into a project that does not exist" do
-    patch merge_my_project_repo_mapping_path(project_name: "yerba-os"), params: { into: "nope" }
+    patch merge_my_project_repo_mapping_path(project_name: "yerba-os"), params: { merged_projects: [ "nope" ] }
 
     assert_empty @user.project_repo_mappings.merges
   end
