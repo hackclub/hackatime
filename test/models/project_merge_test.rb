@@ -96,6 +96,15 @@ class ProjectMergeTest < ActiveSupport::TestCase
     assert_equal({ "yerba-os" => 120, "Yerba OS" => 0, "other" => 0 }, durations)
   end
 
+  test "Sailors' Log reads merged projects when there are no cached totals" do
+    mapping("yerba-os").merge_into!("Yerba OS")
+    mapping("Yerba OS").archive!
+
+    durations = SailorsLogPollForChangesJob.new.send(:recorded_project_durations, @user)
+
+    assert_equal({ "yerba-os" => 120 }, durations)
+  end
+
   test "goals naming a merged project follow it" do
     mapping("yerba-os").merge_into!("Yerba OS")
     travel_to Time.at(@start + 3600) do
