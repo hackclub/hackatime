@@ -70,6 +70,8 @@ class Heartbeat < ApplicationRecord
     with_deleted.with_excluded.distinct_values(:category).reject { normalize_category(it) == it }
   end
 
+  NORMALIZE_CATEGORY_ATTEMPTS = 5
+
   # Rewrites up to limit stored heartbeats in category to its normalized form
   # and returns how many rows changed and how many of them were soft-deleted.
   # A current fields_hash is recomputed so resends still dedup; an older
@@ -77,9 +79,30 @@ class Heartbeat < ApplicationRecord
   # live row whose new hash another live heartbeat already has is a copy that
   # only differed by category, so it is soft-deleted. Rows hidden by heartbeat
   # exclusions are rewritten too.
+  #
+  # The batch locks its rows and the live rows it could collide with, so a
+  # soft delete or restore waits for it instead of being overwritten or
+  # undone. A heartbeat inserted or restored with a colliding hash in the
+  # meantime fails the unique index, and the batch retries from a fresh read.
   def self.normalize_stored_category!(category, limit: 5_000)
-    rows = with_deleted.with_excluded.where(category:).limit(limit).to_a
-    return { changed: 0, soft_deleted: 0 } if rows.empty?
+    attempts = 0
+    begin
+      rows, duplicate_ids = transaction { normalize_locked_category_batch(category, limit) }
+    rescue ActiveRecord::RecordNotUnique, ActiveRecord::Deadlocked, ActiveRecord::LockWaitTimeout
+      attempts += 1
+      raise if attempts >= NORMALIZE_CATEGORY_ATTEMPTS
+      sleep(0.1 * attempts)
+      retry
+    end
+
+    rows.map(&:user_id).uniq.each { DashboardRollupRefreshJob.schedule_for(it) }
+    { changed: rows.length, soft_deleted: duplicate_ids.length }
+  end
+
+  def self.normalize_locked_category_batch(category, limit)
+    connection.execute("SET LOCAL lock_timeout = '5s'")
+    rows = with_deleted.with_excluded.where(category:).limit(limit).lock.to_a
+    return [ [], Set.new ] if rows.empty?
 
     updates = rows.map do |row|
       normalized = normalize_category(row.category, type: row.type)
@@ -93,7 +116,7 @@ class Heartbeat < ApplicationRecord
 
     live = updates.reject { |row, _, _| row.deleted_at }
     taken = with_excluded.where(fields_hash: live.map(&:last))
-      .where.not(id: rows.map(&:id)).pluck(:fields_hash).to_set
+      .where.not(id: rows.map(&:id)).lock("FOR SHARE").pluck(:fields_hash).to_set
     duplicate_ids = live.filter_map { |row, _, fields_hash| row.id unless taken.add?(fields_hash) }.to_set
 
     update = sanitize_sql_array([ <<~SQL.squish,
@@ -112,10 +135,9 @@ class Heartbeat < ApplicationRecord
         duplicates: updates.map { |row, _, _| duplicate_ids.include?(row.id) }
       } ])
     connection.exec_update("#{HeartbeatExclusion::INCLUDE_HIDDEN_COMMENT} #{update}", "Normalize heartbeat categories")
-
-    rows.map(&:user_id).uniq.each { DashboardRollupRefreshJob.schedule_for(it) }
-    { changed: rows.length, soft_deleted: duplicate_ids.length }
+    [ rows, duplicate_ids ]
   end
+  private_class_method :normalize_locked_category_batch
 
   # A home folder, or the folder that holds them, on Windows, macOS, Linux or WSL.
   HOME_FOLDER = %r{\A(?:(?:[A-Z]:|/mnt/[a-z])?/Users|/home)(?:/[^/]+)?\z|\A/root\z}i
