@@ -140,12 +140,29 @@ class HeartbeatIngestTest < ActiveSupport::TestCase
     imported = { category: "Coding", entity: "/home/dev/main.luau", language: "Lua", project: "vm", time: time + 60, type: "file" }
     legacy = create_legacy_imported_heartbeat(user, imported)
 
+    # An import whose hash kept the <<LAST_LANGUAGE>> placeholder and the
+    # unsanitized project's sanitized form, so the backfill keeps its hash.
+    placeholder_import = [
+      { category: "coding", entity: "/srv/app.py", language: "Python", project: "demo", time: time + 180, type: "file" },
+      { category: "Coding", entity: "/srv/notes", language: "<<LAST_LANGUAGE>>", project: " demo ", time: time + 240, type: "file" }
+    ]
+    HeartbeatIngest.call(user:, mode: :import, heartbeats: placeholder_import)
+    placeholder = user.heartbeats.find_by!(entity: "/srv/notes")
+    placeholder.update_columns(category: "Coding", fields_hash: Heartbeat.generate_fields_hash(
+      placeholder.attributes.merge("category" => "Coding", "language" => HeartbeatIngest::LAST_LANGUAGE_SENTINEL)
+    ))
+
     copy = create(:heartbeat, user:, category: "Coding", entity: "copy.rb", time: time + 120, type: "file")
     canonical = create(:heartbeat, user:, category: "coding", entity: "copy.rb", time: time + 120, type: "file")
 
+    # Resends between the ingest deploy and the backfill.
+    assert_no_difference("Heartbeat.with_deleted.count") do
+      assert_equal 1, HeartbeatIngest.call(user:, mode: :direct, heartbeats: [ direct ]).duplicate_count
+    end
+
     result = Heartbeat.normalize_stored_category!("Coding")
 
-    assert_equal({ changed: 3, soft_deleted: 1 }, result)
+    assert_equal({ changed: 4, soft_deleted: 1 }, result)
     assert_equal [ "coding" ], Heartbeat.with_deleted.with_excluded.where(user:).distinct.pluck(:category)
     assert_not_nil Heartbeat.with_deleted.find(copy.id).deleted_at
     assert_nil canonical.reload.deleted_at
@@ -153,6 +170,7 @@ class HeartbeatIngestTest < ActiveSupport::TestCase
     assert_no_difference("Heartbeat.with_deleted.count") do
       assert_equal 1, HeartbeatIngest.call(user:, mode: :direct, heartbeats: [ direct ]).duplicate_count
       assert_equal 1, HeartbeatIngest.call(user:, mode: :import, heartbeats: [ imported ]).duplicate_count
+      assert_equal 2, HeartbeatIngest.call(user:, mode: :import, heartbeats: placeholder_import).duplicate_count
     end
     assert_nil legacy.reload.deleted_at
   end

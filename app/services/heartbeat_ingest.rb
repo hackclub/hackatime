@@ -60,7 +60,7 @@ class HeartbeatIngest
         heartbeat:,
         attrs:,
         model_attributes:,
-        legacy_fields_hash:,
+        legacy_fields_hashes: [ legacy_fields_hash, raw_category_fields_hash(model_attributes, heartbeat.to_h.with_indifferent_access) ].compact,
         fields_hash: Heartbeat.generate_fields_hash(model_attributes)
       }
     rescue => e
@@ -151,10 +151,10 @@ class HeartbeatIngest
   def persist_direct_heartbeats(entries)
     entries_by_hash = entries.group_by { |entry| entry[:fields_hash] }
     hashes = entries_by_hash.keys
-    legacy_hashes = entries.filter_map { |entry| entry[:legacy_fields_hash] }
+    legacy_hashes = entries.flat_map { |entry| entry[:legacy_fields_hashes] }
     persisted_by_hash = heartbeats_for_dedup.where(fields_hash: hashes + legacy_hashes).index_by(&:fields_hash)
     entries.each do |entry|
-      if (legacy = persisted_by_hash[entry[:legacy_fields_hash]])
+      if (legacy = entry[:legacy_fields_hashes].filter_map { persisted_by_hash[it] }.first)
         persisted_by_hash[entry[:fields_hash]] ||= legacy
       end
     end
@@ -249,6 +249,7 @@ class HeartbeatIngest
       .symbolize_keys
     normalized[:fields_hash] = import_fields_hash(model_attributes, source: hb)
     normalized[:compatible_fields_hashes] = [
+      raw_category_fields_hash(model_attributes, hb, source: hb),
       legacy_import_fields_hash(hb, user_agent_info:, resolved_user_agent:, normalized_time: normalized[:time]),
       legacy_import_fields_hash(hb, user_agent_info:, resolved_user_agent:, normalized_time: normalized[:time], category: normalized[:category]),
       *unresolved_import_fields_hashes(hb, user_agent_info:, machine_name:, placeholders:, normalized_time: normalized[:time])
@@ -364,6 +365,18 @@ class HeartbeatIngest
   # Resolved placeholders are useful metadata, but database-backed resolution
   # can change between identical imports. Keep the raw sentinel in the persisted
   # identity so fields_hash remains a pure function of the dump row.
+  # Rows stored before categories were normalized hashed the category as the
+  # client sent it. heartbeats:normalize_categories rehashes those rows, but
+  # until it reaches them, and for rows whose hash it keeps, a resend only
+  # matches with the raw category.
+  def raw_category_fields_hash(model_attributes, raw, source: nil)
+    category = raw[:category]
+    return if category.blank? || category == model_attributes["category"]
+
+    attributes = model_attributes.merge("category" => category)
+    source ? import_fields_hash(attributes, source:) : Heartbeat.generate_fields_hash(attributes)
+  end
+
   def import_fields_hash(model_attributes, source:)
     hash_attributes = model_attributes.dup
     hash_attributes["language"] = LAST_LANGUAGE_SENTINEL if source[:language] == LAST_LANGUAGE_SENTINEL
