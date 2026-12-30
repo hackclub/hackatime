@@ -126,53 +126,45 @@ class HeartbeatIngestTest < ActiveSupport::TestCase
     assert_equal [ "writing docs", "ai coding", "browsing", "debugging" ], user.heartbeats.order(:time).pluck(:category)
   end
 
-  test "normalizing stored categories keeps resends and re-imports deduplicated" do
+  test "heartbeats stored before category normalization still dedup" do
     user = create(:user)
     time = 1_700_000_000.0
+
+    # Normalizing kept this row's hash, which has the category as sent.
     direct = { category: "Coding", entity: "main.rb", plugin: "vscode/1.0.0", project: "app", time:, type: "file" }
     HeartbeatIngest.call(user:, mode: :direct, heartbeats: [ direct ])
-    resent = user.heartbeats.sole
-    # As stored before ingest normalized categories.
-    resent.update_columns(category: "Coding", fields_hash: Heartbeat.generate_fields_hash(resent.attributes.merge("category" => "Coding")))
+    kept = user.heartbeats.sole
+    kept.update_column(:fields_hash, Heartbeat.generate_fields_hash(kept.attributes.merge("category" => "Coding")))
 
-    # Stored with the client-reported "Lua" before the "Luau" override, so a
-    # re-import only matches it through the legacy alias.
+    # A legacy import whose hash matched its stored fields, so normalizing
+    # rehashed it with the normalized category. Stored with the client-reported
+    # "Lua" before the "Luau" override, so only the legacy alias matches.
     imported = { category: "Coding", entity: "/home/dev/main.luau", language: "Lua", project: "vm", time: time + 60, type: "file" }
-    legacy = create_legacy_imported_heartbeat(user, imported)
+    create_legacy_imported_heartbeat(user, imported.merge(category: "coding"))
 
-    # An import whose hash kept the <<LAST_LANGUAGE>> placeholder and the
-    # unsanitized project's sanitized form, so the backfill keeps its hash.
+    # An import whose kept hash has the <<LAST_LANGUAGE>> placeholder and the
+    # sanitized project.
     placeholder_import = [
       { category: "coding", entity: "/srv/app.py", language: "Python", project: "demo", time: time + 180, type: "file" },
       { category: "Coding", entity: "/srv/notes", language: "<<LAST_LANGUAGE>>", project: " demo ", time: time + 240, type: "file" }
     ]
     HeartbeatIngest.call(user:, mode: :import, heartbeats: placeholder_import)
     placeholder = user.heartbeats.find_by!(entity: "/srv/notes")
-    placeholder.update_columns(category: "Coding", fields_hash: Heartbeat.generate_fields_hash(
+    placeholder.update_column(:fields_hash, Heartbeat.generate_fields_hash(
       placeholder.attributes.merge("category" => "Coding", "language" => HeartbeatIngest::LAST_LANGUAGE_SENTINEL)
     ))
 
-    copy = create(:heartbeat, user:, category: "Coding", entity: "copy.rb", time: time + 120, type: "file")
-    canonical = create(:heartbeat, user:, category: "coding", entity: "copy.rb", time: time + 120, type: "file")
-
-    # Resends between the ingest deploy and the backfill.
-    assert_no_difference("Heartbeat.with_deleted.count") do
-      assert_equal 1, HeartbeatIngest.call(user:, mode: :direct, heartbeats: [ direct ]).duplicate_count
-    end
-
-    result = Heartbeat.normalize_stored_category!("Coding")
-
-    assert_equal({ changed: 4, soft_deleted: 1 }, result)
-    assert_equal [ "coding" ], Heartbeat.with_deleted.with_excluded.where(user:).distinct.pluck(:category)
-    assert_not_nil Heartbeat.with_deleted.find(copy.id).deleted_at
-    assert_nil canonical.reload.deleted_at
-    assert_equal 0, Heartbeat.normalize_stored_category!("Coding")[:changed]
     assert_no_difference("Heartbeat.with_deleted.count") do
       assert_equal 1, HeartbeatIngest.call(user:, mode: :direct, heartbeats: [ direct ]).duplicate_count
       assert_equal 1, HeartbeatIngest.call(user:, mode: :import, heartbeats: [ imported ]).duplicate_count
       assert_equal 2, HeartbeatIngest.call(user:, mode: :import, heartbeats: placeholder_import).duplicate_count
     end
-    assert_nil legacy.reload.deleted_at
+  end
+
+  test "heartbeats reject unnormalized categories" do
+    heartbeat = create(:heartbeat, category: "coding")
+
+    assert_raises(ActiveRecord::StatementInvalid) { heartbeat.update_column(:category, "Coding") }
   end
 
   test "direct heartbeat ingest uses the HTTP user agent when the body omits it" do
@@ -1043,7 +1035,8 @@ class HeartbeatIngestTest < ActiveSupport::TestCase
       is_write: false,
       user_id: user.id
     ).merge(attributes)
-    heartbeat = user.heartbeats.create!(legacy_attributes.merge(source_type: :wakapi_import))
+    stored = legacy_attributes.merge(category: Heartbeat.normalize_category(legacy_attributes[:category], type: legacy_attributes[:type]))
+    heartbeat = user.heartbeats.create!(stored.merge(source_type: :wakapi_import))
     heartbeat.update_column(:fields_hash, Heartbeat.generate_fields_hash(legacy_attributes))
     heartbeat
   end
