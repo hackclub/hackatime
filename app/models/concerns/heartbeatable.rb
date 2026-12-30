@@ -1,7 +1,13 @@
 module Heartbeatable
   extend ActiveSupport::Concern
 
-  BROWSER_EDITORS = %w[arc brave chrome chromium edge firefox floorp librewolf microsoft-edge opera opera-gx safari vivaldi waterfox zen].freeze
+  # macos-wakatime reports the app name with spaces removed, such as GoogleChrome or BraveBrowser.
+  BROWSER_EDITORS = %w[
+    arc brave bravebrowser chatgptatlas chrome chromium comet dia duckduckgo edge firefox
+    firefoxdeveloperedition firefoxnightly floorp googlechrome googlechromebeta googlechromecanary
+    googlechromedev helium librewolf microsoft-edge microsoftedge microsoftedgebeta microsoftedgedev
+    opera opera-gx operagx orion safari safaritechnologypreview thorium vivaldi waterfox zen zenbrowser
+  ].freeze
   # durations_by_day returns one column per day, which keeps the rows in the
   # window's user_id order so Postgres aggregates them without sorting
   # millions of gaps again.
