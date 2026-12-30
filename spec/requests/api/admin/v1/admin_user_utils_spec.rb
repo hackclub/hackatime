@@ -782,6 +782,7 @@ RSpec.describe 'Api::Admin::V1::UserUtils', type: :request, openapi_spec: 'admin
                 type: :object,
                 properties: {
                   name: { type: :string, nullable: true, example: 'hackatime' },
+                  merged_into: { type: :string, nullable: true, example: nil, description: 'Name the user shows this project under, if they merged it into another. Time and heartbeats here stay under the recorded name.' },
                   total_heartbeats: { type: :integer, example: 4821 },
                   total_duration: { type: :number, example: 86400.0 },
                   first_heartbeat: { type: :number, nullable: true, example: 1704067200.0 },

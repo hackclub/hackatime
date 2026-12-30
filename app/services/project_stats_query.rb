@@ -87,6 +87,9 @@ class ProjectStatsQuery
   end
 
   def rollup_project_details
+    # Rollups group merged projects together; this API reports recorded names.
+    return if @user.project_repo_mappings.merged.exists?
+
     rows = DashboardRollup.where(user_id: @user.id, dimension: DashboardRollup::PROJECT_DETAILS_DIMENSION, bucket_value_present: true).to_a
     return if rows.empty?
 

@@ -38,7 +38,10 @@ class ProgrammingGoalsProgressService
   def tracked_seconds_for_goal(goal, now:)
     time_window = time_window_for(goal.period, now: now)
     scope = user.heartbeats_excluding_archived_projects.where(time: time_window.begin.to_i..time_window.end.to_i)
-    scope = scope.where(project: goal.projects) if goal.projects.any?
+    if goal.projects.any?
+      @merges ||= user.project_repo_mappings.merges
+      scope = scope.where(project: goal.projects.map { |name| @merges.fetch(name, name) })
+    end
 
     if goal.languages.any?
       grouped = scope.distinct.pluck(:language).each_with_object(Hash.new { |h, k| h[k] = [] }) do |lang, acc|

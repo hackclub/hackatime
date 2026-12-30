@@ -4,7 +4,7 @@ class My::ProjectRepoMappingsController < InertiaController
   before_action :ensure_current_user
   before_action :require_github_oauth, only: [ :update ]
   before_action :set_project_repo_mapping_for_edit, only: [ :update ]
-  before_action :set_project_repo_mapping, only: [ :archive, :unarchive, :toggle_share ]
+  before_action :set_project_repo_mapping, only: [ :archive, :unarchive, :toggle_share, :merge, :unmerge ]
 
   def index
     archived = show_archived?
@@ -47,7 +47,11 @@ class My::ProjectRepoMappingsController < InertiaController
   def show
     project_name = params[:project_name]
     mapping = current_user.project_repo_mappings.find_by(project_name: project_name)
-    first_heartbeat = current_user.heartbeats.where(project: project_name).minimum(:time)
+    return redirect_to my_project_path(project_name: mapping.merged_into) if mapping&.merged_into
+
+    merges = current_user.project_repo_mappings.merges
+    merged_projects = merges.filter_map { |from, into| from if into == project_name }
+    first_heartbeat = project_heartbeats(project_name).minimum(:time)
     since_date = first_heartbeat ? Time.at(first_heartbeat).to_date.strftime("%-m/%-d/%Y") : nil
 
     share_url = if mapping&.public_shared_at.present? && current_user.username.present?
@@ -61,6 +65,10 @@ class My::ProjectRepoMappingsController < InertiaController
       repo_url: mapping&.repo_url,
       is_shared: mapping&.public_shared_at.present?,
       share_url: share_url,
+      merged_projects: merged_projects,
+      merge_candidates: InertiaRails.defer(group: "merge") {
+        current_user.heartbeats.distinct_values(:project).compact_blank - merges.keys - [ project_name ]
+      },
       interval: selected_interval,
       from: params[:from],
       to: params[:to],
@@ -73,6 +81,24 @@ class My::ProjectRepoMappingsController < InertiaController
     @project_repo_mapping.update_column(:public_shared_at, new_val)
     notice = new_val ? "Project is now shared!" : "Project is now private."
     redirect_back fallback_location: my_projects_path, notice: notice
+  end
+
+  def merge
+    into = params[:into].to_s
+    unless current_user.heartbeats.where(project: into).exists?
+      return redirect_back fallback_location: my_projects_path, alert: "That project doesn't exist."
+    end
+
+    @project_repo_mapping.merge_into!(into)
+    redirect_to my_project_path(project_name: @project_repo_mapping.merged_into),
+                notice: "Merged #{@project_repo_mapping.project_name} into #{@project_repo_mapping.merged_into}."
+  rescue ActiveRecord::RecordInvalid => e
+    redirect_back fallback_location: my_projects_path, alert: e.record.errors.full_messages.to_sentence
+  end
+
+  def unmerge
+    @project_repo_mapping.unmerge!
+    redirect_back fallback_location: my_projects_path, notice: "#{@project_repo_mapping.project_name} is its own project again."
   end
 
   def unarchive
@@ -116,6 +142,8 @@ class My::ProjectRepoMappingsController < InertiaController
     key
   end
 
+  def project_heartbeats(project_name) = current_user.heartbeats.where(project: current_user.project_names_for(project_name))
+
   def sanitized_cache_date(value) = value.to_s.gsub(/[^0-9-]/, "")[0, 10].presence
 
   # Builds the data needed for either projects_payload or rollup_projects_payload:
@@ -129,14 +157,16 @@ class My::ProjectRepoMappingsController < InertiaController
                                              .group(:repository_id).maximum(:created_at)
     archived_names = current_user.project_repo_mappings.archived.pluck(:project_name).index_with(true)
 
-    [ mappings_by_name, archived_names, latest_user_commit_at_by_repo_id ]
+    merged_names = current_user.project_repo_mappings.merges.group_by(&:last).transform_values { |pairs| pairs.map(&:first) }
+
+    [ mappings_by_name, archived_names, latest_user_commit_at_by_repo_id, merged_names ]
   end
 
   def projects_payload(archived:)
-    mappings_by_name, archived_names, latest_user_commit_at_by_repo_id = projects_context(archived: archived)
+    mappings_by_name, archived_names, latest_user_commit_at_by_repo_id, merged_names = projects_context(archived: archived)
 
     cached = Rails.cache.fetch(project_durations_cache_key, expires_in: 1.minute) do
-      hb = current_user.heartbeats.filter_by_time_range(selected_interval, params[:from], params[:to])
+      hb = current_user.heartbeats_with_merged_projects.filter_by_time_range(selected_interval, params[:from], params[:to])
       { durations: hb.group(:project).duration_seconds, total_time: hb.duration_seconds }
     end
 
@@ -144,7 +174,7 @@ class My::ProjectRepoMappingsController < InertiaController
       next if duration <= 0
       next if archived_names.key?(project_key) != archived
 
-      project_summary_payload(project_key, duration, mappings_by_name[project_key], latest_user_commit_at_by_repo_id)
+      project_summary_payload(project_key, duration, mappings_by_name[project_key], latest_user_commit_at_by_repo_id, merged_names.fetch(project_key, []))
     end.sort_by { |project| -project[:duration_seconds] }
 
     build_projects_payload(projects)
@@ -172,7 +202,7 @@ class My::ProjectRepoMappingsController < InertiaController
     DashboardRollupRefreshJob.schedule_for(current_user.id, wait: 0.seconds) if DashboardRollup.dirty?(current_user.id) || rollups.empty?
     return InertiaRails.defer { projects_payload(archived: archived) } if rollups.empty?
 
-    mappings_by_name, archived_names, latest_user_commit_at_by_repo_id = projects_context(archived: archived)
+    mappings_by_name, archived_names, latest_user_commit_at_by_repo_id, merged_names = projects_context(archived: archived)
 
     projects = rollups.filter_map do |rollup|
       project_key = rollup.bucket
@@ -182,13 +212,13 @@ class My::ProjectRepoMappingsController < InertiaController
       duration = rollup.total_seconds.to_i
       next if duration <= 0
 
-      project_summary_payload(project_key, duration, mappings_by_name[project_key], latest_user_commit_at_by_repo_id)
+      project_summary_payload(project_key, duration, mappings_by_name[project_key], latest_user_commit_at_by_repo_id, merged_names.fetch(project_key, []))
     end.sort_by { |project| -project[:duration_seconds] }
 
     build_projects_payload(projects)
   end
 
-  def project_summary_payload(project_key, duration, mapping, latest_user_commit_at_by_repo_id)
+  def project_summary_payload(project_key, duration, mapping, latest_user_commit_at_by_repo_id, merged_projects)
     display_name = project_key.presence || "Unknown"
     broken = broken_project_name?(project_key, display_name)
     url_safe = !broken && project_key.present?
@@ -197,6 +227,7 @@ class My::ProjectRepoMappingsController < InertiaController
       id: project_card_id(project_key),
       name: display_name,
       project_key:,
+      merged_projects:,
       url_safe:,
       duration_seconds: duration,
       duration_label: format_duration(duration),
@@ -244,13 +275,13 @@ class My::ProjectRepoMappingsController < InertiaController
 
   def project_count(archived)
     archived_names = current_user.project_repo_mappings.archived.pluck(:project_name)
-    hb = current_user.heartbeats.filter_by_time_range(selected_interval, params[:from], params[:to])
+    hb = current_user.heartbeats_with_merged_projects.filter_by_time_range(selected_interval, params[:from], params[:to])
     projects = hb.select(:project).distinct.pluck(:project)
     projects.count { |proj| archived_names.include?(proj) == archived }
   end
 
   def project_detail_payload(project_name)
-    hb = current_user.heartbeats.where(project: project_name)
+    hb = project_heartbeats(project_name)
       .filter_by_time_range(selected_interval, params[:from], params[:to])
 
     stats = ProjectStatsService.new(hb).call
@@ -262,7 +293,7 @@ class My::ProjectRepoMappingsController < InertiaController
 
   def project_activity_graph(project_name)
     snapshot = DashboardData::Snapshots.activity_graph_snapshot(
-      user: current_user, scope: current_user.heartbeats.where(project: project_name)
+      user: current_user, scope: project_heartbeats(project_name)
     )
     DashboardData::Snapshots.activity_graph_result(
       start_date: snapshot[:start_date],

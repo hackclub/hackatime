@@ -5,6 +5,7 @@
   import IntervalSelect from "../Home/signedIn/IntervalSelect.svelte";
   import ProjectStatsContent from "./ProjectStatsContent.svelte";
   import ProjectHeader from "./components/ProjectHeader.svelte";
+  import MergeModal from "./components/MergeModal.svelte";
   import ShareModal from "./components/ShareModal.svelte";
   import type { ProjectShowProps } from "../../types/index";
   import { myProjectRepoMappings } from "../../api";
@@ -17,6 +18,8 @@
     repo_url,
     is_shared,
     share_url,
+    merged_projects,
+    merge_candidates,
     interval = "",
     from = "",
     to = "",
@@ -24,6 +27,7 @@
   }: ProjectShowProps = $props();
 
   let shareModalOpen = $state(false);
+  let mergeModalOpen = $state(false);
 
   const changeInterval = (
     nextInterval: string,
@@ -47,7 +51,12 @@
     backHref={myProjectRepoMappings.index.path()}
     backLabel="← Back to Projects"
     projectName={project_name}
-    subtitle={since_date ? `Since ${since_date}` : null}
+    subtitle={[
+      since_date && `Since ${since_date}`,
+      merged_projects.length > 0 && `Includes ${merged_projects.join(", ")}`,
+    ]
+      .filter(Boolean)
+      .join(" · ")}
   >
     {#snippet actions()}
       {#if repo_url}
@@ -55,6 +64,14 @@
           Repository
         </Button>
       {/if}
+      <Button
+        type="button"
+        variant="surface"
+        size="sm"
+        onclick={() => (mergeModalOpen = true)}
+      >
+        Merge
+      </Button>
       <Button
         type="button"
         variant="surface"
@@ -112,6 +129,13 @@
     {/snippet}
   </Deferred>
 </div>
+
+<MergeModal
+  bind:open={mergeModalOpen}
+  projectName={project_name}
+  mergedProjects={merged_projects}
+  candidates={merge_candidates}
+/>
 
 <ShareModal
   bind:open={shareModalOpen}

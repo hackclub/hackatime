@@ -42,7 +42,8 @@ class ProfilesController < InertiaController
 
     project_name = mapping.project_name
     h = ApplicationController.helpers
-    hb = @user.heartbeats.where(project: project_name)
+    project_names = @user.project_names_for(project_name)
+    hb = @user.heartbeats.where(project: project_names)
     stats = ProjectStatsService.new(hb).call(
       only: %i[total_time file_count language_stats language_colors file_stats branch_stats]
     )
@@ -57,6 +58,7 @@ class ProfilesController < InertiaController
     render inertia: "Projects/PublicShow", props: {
       page_title: @page_title,
       project_name: project_name, username: @user.username,
+      merged_projects: project_names.drop(1),
       since_date: since_date, repo_url: mapping.repo_url,
       total_time_label: h.short_time_detailed(stats[:total_time]),
       file_count: stats[:file_count],
@@ -70,7 +72,7 @@ class ProfilesController < InertiaController
     return head :not_found unless (mapping = shared_project_mapping)
 
     project_name = mapping.project_name
-    total = @user.heartbeats.where(project: project_name).duration_seconds
+    total = @user.heartbeats.where(project: @user.project_names_for(project_name)).duration_seconds
     send_og_image PageOgImageGenerator.new(
       headline: project_name,
       description: project_social_description(project_name, total),
@@ -84,7 +86,7 @@ class ProfilesController < InertiaController
     return if @user.nil?
 
     mapping = @user.project_repo_mappings.find_by(project_name: CGI.unescape(params[:project_name]))
-    mapping if mapping&.public_shared_at.present?
+    mapping if mapping&.public_shared_at.present? && mapping.merged_into.nil?
   end
 
   def project_social_description(project_name, total_seconds)

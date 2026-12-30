@@ -85,6 +85,15 @@
       </p>
     </div>
 
+    {#if project.merged_projects.length > 0}
+      <p
+        class="truncate text-sm text-muted"
+        title={project.merged_projects.join(", ")}
+      >
+        Includes {project.merged_projects.join(", ")}
+      </p>
+    {/if}
+
     {#if project.repository?.description}
       <p
         class="line-clamp-2 text-sm leading-relaxed text-surface-content/70 text-pretty"

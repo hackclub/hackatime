@@ -2833,6 +2833,13 @@ paths:
                           type: string
                           nullable: true
                           example: hackatime
+                        merged_into:
+                          type: string
+                          nullable: true
+                          example:
+                          description: Name the user shows this project under, if
+                            they merged it into another. Time and heartbeats here
+                            stay under the recorded name.
                         total_heartbeats:
                           type: integer
                           example: 4821

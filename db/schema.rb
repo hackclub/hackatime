@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_28_160000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_29_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_stat_statements"
@@ -594,6 +594,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_28_160000) do
   create_table "project_repo_mappings", force: :cascade do |t|
     t.datetime "archived_at"
     t.datetime "created_at", null: false
+    t.string "merged_into"
     t.string "project_name", null: false
     t.datetime "public_shared_at"
     t.string "repo_url"
