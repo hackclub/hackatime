@@ -60,7 +60,7 @@ class HeartbeatIngest
         heartbeat:,
         attrs:,
         model_attributes:,
-        legacy_fields_hash:,
+        legacy_fields_hashes: [ legacy_fields_hash, raw_category_fields_hash(model_attributes, heartbeat.to_h.with_indifferent_access) ].compact,
         fields_hash: Heartbeat.generate_fields_hash(model_attributes)
       }
     rescue => e
@@ -114,7 +114,7 @@ class HeartbeatIngest
     language_from_placeholder = attrs[:language] == LAST_LANGUAGE_SENTINEL
     resolve_placeholders!(attrs, placeholder_state)
 
-    attrs[:category] = default_category(attrs[:category], type: attrs[:type])
+    attrs[:category] = Heartbeat.normalize_category(attrs[:category], type: attrs[:type])
     attrs[:user_agent] = attrs[:user_agent].presence || attrs.delete(:plugin).presence || @request_context[:user_agent].presence
     parsed_ua = WakatimeUserAgentParser.parse(attrs[:user_agent], category: attrs[:category])
     editor = parsed_ua[:editor].presence || attrs[:editor].presence
@@ -151,10 +151,10 @@ class HeartbeatIngest
   def persist_direct_heartbeats(entries)
     entries_by_hash = entries.group_by { |entry| entry[:fields_hash] }
     hashes = entries_by_hash.keys
-    legacy_hashes = entries.filter_map { |entry| entry[:legacy_fields_hash] }
+    legacy_hashes = entries.flat_map { |entry| entry[:legacy_fields_hashes] }
     persisted_by_hash = heartbeats_for_dedup.where(fields_hash: hashes + legacy_hashes).index_by(&:fields_hash)
     entries.each do |entry|
-      if (legacy = persisted_by_hash[entry[:legacy_fields_hash]])
+      if (legacy = entry[:legacy_fields_hashes].filter_map { persisted_by_hash[it] }.first)
         persisted_by_hash[entry[:fields_hash]] ||= legacy
       end
     end
@@ -249,7 +249,9 @@ class HeartbeatIngest
       .symbolize_keys
     normalized[:fields_hash] = import_fields_hash(model_attributes, source: hb)
     normalized[:compatible_fields_hashes] = [
+      raw_category_fields_hash(model_attributes, hb, source: hb),
       legacy_import_fields_hash(hb, user_agent_info:, resolved_user_agent:, normalized_time: normalized[:time]),
+      legacy_import_fields_hash(hb, user_agent_info:, resolved_user_agent:, normalized_time: normalized[:time], category: normalized[:category]),
       *unresolved_import_fields_hashes(hb, user_agent_info:, machine_name:, placeholders:, normalized_time: normalized[:time])
     ].uniq - [ normalized[:fields_hash] ]
     update_placeholder_state!(normalized, placeholder_state)
@@ -270,7 +272,8 @@ class HeartbeatIngest
 
   def imported_attributes(hb, user_agent_info:, machine_name:, placeholders:)
     resolved_user_agent = hb[:user_agent].presence || user_agent_info[:value].presence || hb[:user_agent_id].presence
-    parsed_user_agent = parse_user_agent(resolved_user_agent, category: hb[:category])
+    category = Heartbeat.normalize_category(hb[:category], type: hb[:type])
+    parsed_user_agent = parse_user_agent(resolved_user_agent, category:)
     derived_ai_editor = parsed_user_agent[:editor].presence if parsed_user_agent[:ai_model].present?
 
     attrs = {
@@ -286,7 +289,7 @@ class HeartbeatIngest
       time: normalize_heartbeat_time(hb[:time]),
       entity: hb[:entity],
       type: hb[:type],
-      category: hb[:category].presence,
+      category:,
       project: placeholders[:project],
       language: placeholders[:language],
       editor: derived_ai_editor || hb[:editor].presence || user_agent_info[:editor].presence || parsed_user_agent[:editor].presence,
@@ -305,7 +308,6 @@ class HeartbeatIngest
       source_type: Heartbeat.source_types.fetch("wakapi_import")
     }
     attrs[:language] = LanguageUtils.fill_missing_language(attrs[:language], entity: attrs[:entity], editor: attrs[:editor], type: attrs[:type])
-    attrs[:category] = default_category(attrs[:category], type: attrs[:type])
     attrs
   end
 
@@ -332,14 +334,16 @@ class HeartbeatIngest
   # Import normalization is part of the persisted dedup contract. Keep the
   # pre-parity hash as a lookup alias so re-importing an old dump cannot mint a
   # second row merely because canonical category, project or UA values changed.
-  def legacy_import_fields_hash(hb, user_agent_info:, resolved_user_agent:, normalized_time:)
+  # heartbeats:normalize_categories rehashed such rows with the normalized
+  # category, so callers also look the alias up with that category.
+  def legacy_import_fields_hash(hb, user_agent_info:, resolved_user_agent:, normalized_time:, category: hb[:category] || "coding")
     legacy_user_agent = legacy_parse_user_agent(resolved_user_agent)
     Heartbeat.generate_fields_hash(
       user_id: @user.id,
       time: normalized_time,
       entity: hb[:entity],
       type: hb[:type],
-      category: hb[:category] || "coding",
+      category:,
       project: hb[:project],
       language: LanguageUtils.legacy_fill_missing_language(hb[:language], entity: hb[:entity]),
       editor: hb[:editor].presence || user_agent_info[:editor].presence || legacy_user_agent[:editor].presence,
@@ -361,6 +365,18 @@ class HeartbeatIngest
   # Resolved placeholders are useful metadata, but database-backed resolution
   # can change between identical imports. Keep the raw sentinel in the persisted
   # identity so fields_hash remains a pure function of the dump row.
+  # Rows stored before categories were normalized hashed the category as the
+  # client sent it. heartbeats:normalize_categories rehashes those rows, but
+  # until it reaches them, and for rows whose hash it keeps, a resend only
+  # matches with the raw category.
+  def raw_category_fields_hash(model_attributes, raw, source: nil)
+    category = raw[:category]
+    return if category.blank? || category == model_attributes["category"]
+
+    attributes = model_attributes.merge("category" => category)
+    source ? import_fields_hash(attributes, source:) : Heartbeat.generate_fields_hash(attributes)
+  end
+
   def import_fields_hash(model_attributes, source:)
     hash_attributes = model_attributes.dup
     hash_attributes["language"] = LAST_LANGUAGE_SENTINEL if source[:language] == LAST_LANGUAGE_SENTINEL
@@ -431,13 +447,6 @@ class HeartbeatIngest
     return { editor: nil, os: nil, ai_model: nil } if user_agent.blank?
     parsed = WakatimeUserAgentParser.parse(user_agent, category:)
     { editor: parsed[:editor].presence, os: parsed[:os].presence, ai_model: parsed[:ai_model].presence }
-  end
-
-  def default_category(category, type:)
-    return category if category.present?
-    return "browsing" if %w[domain url].include?(type)
-
-    "coding"
   end
 
   # `<<LAST_PROJECT>>` stays persisted by design, but language and branch need
