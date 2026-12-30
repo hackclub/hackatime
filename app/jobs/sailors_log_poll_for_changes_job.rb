@@ -80,15 +80,18 @@ class SailorsLogPollForChangesJob < ApplicationJob
   end
 
   # Rollups count merged projects together, which would announce a milestone
-  # nobody coded, so users with merges are read by recorded name.
+  # nobody coded. Only the projects in a merge are read again by recorded name,
+  # so a poll does not scan the user's whole history.
   def recorded_project_durations(user)
-    if user.project_repo_mappings.merged.exists?
-      return user.heartbeats.where.not(project: user.project_repo_mappings.archived.select(:project_name))
-                            .group(:project).duration_seconds
-    end
+    cached = DashboardRollup.where(user_id: user.id, dimension: "project", bucket_value_present: true)
+                            .pluck(:bucket_value, :total_seconds).to_h
+    merges = user.project_repo_mappings.merges
+    return cached if cached.empty? || merges.empty?
 
-    DashboardRollup.where(user_id: user.id, dimension: "project", bucket_value_present: true)
-                   .pluck(:bucket_value, :total_seconds).to_h
+    merged_names = merges.keys | merges.values
+    archived = user.project_repo_mappings.archived.pluck(:project_name)
+    recorded = user.heartbeats.where(project: merged_names - archived).group(:project).duration_seconds
+    cached.except(*merged_names).merge(recorded)
   end
 
   def ignored_project?(project) = project.blank? || IGNORED_PROJECTS.include?(project)

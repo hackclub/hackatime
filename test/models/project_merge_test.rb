@@ -89,6 +89,7 @@ class ProjectMergeTest < ActiveSupport::TestCase
 
   test "Sailors' Log keeps reading recorded names after a merge" do
     mapping("yerba-os").merge_into!("Yerba OS")
+    DashboardRollupRefreshService.new(user: @user).call
 
     durations = SailorsLogPollForChangesJob.new.send(:recorded_project_durations, @user)
 
