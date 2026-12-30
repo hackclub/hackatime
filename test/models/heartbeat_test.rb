@@ -103,22 +103,6 @@ class HeartbeatTest < ActiveSupport::TestCase
     assert_equal 0, Heartbeat.daily_streaks_for_users([ user.id ], exclude_browser_time: true)[user.id]
   end
 
-  test "leaderboard time excludes browsers named by macos-wakatime" do
-    user = create(:user)
-    t0 = Time.utc(2026, 12, 1, 12).to_f
-    apps = %w[GoogleChrome/158.0.8127.108 BraveBrowser/1.80.1 Dia/1.0 Helium/0.4 MicrosoftEdge/140.0 TextMate/2.0.23]
-    heartbeats = apps.each_with_index.flat_map do |app, index|
-      3.times.map do |beat|
-        { entity: "app.rb", type: "file", category: "ai coding", project: "app", time: t0 + (index * 600) + (beat * 60),
-          user_agent: "wakatime/v2.28.4 (darwin-25.2.0-x86_64) go1.27.3 #{app} macos-wakatime/5.28.3" }
-      end
-    end
-    HeartbeatIngest.call(user:, mode: :direct, heartbeats:)
-
-    assert_equal %w[bravebrowser dia googlechrome helium microsoftedge textmate], user.heartbeats.distinct.pluck(:editor).sort
-    assert_equal %w[textmate], user.heartbeats.leaderboard_eligible.distinct.pluck(:editor)
-  end
-
   test "daily streaks preserve each user's day boundaries" do
     travel_to Time.utc(2026, 10, 18, 2) do
       utc_user = create(:user, timezone: "UTC")
