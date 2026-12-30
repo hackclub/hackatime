@@ -24,10 +24,20 @@
       can_impersonate: boolean;
     } | null;
   };
+  type ApiKeyUsage = {
+    issued: number;
+    used_last_week: number;
+    last_used_at: string | null;
+  };
   let {
     application,
+    api_keys,
     secret,
-  }: { application: Application; secret: string | null } = $props();
+  }: {
+    application: Application;
+    api_keys: ApiKeyUsage;
+    secret: string | null;
+  } = $props();
   const action =
     "w-full inline-flex cursor-pointer items-center justify-center gap-2 px-4 py-2 text-on-primary font-medium rounded transition-colors duration-200 hover:opacity-90";
 </script>
@@ -128,6 +138,38 @@
       <section class="border border-primary rounded-xl p-6 bg-dark">
         <div class="mb-6 flex items-center gap-3">
           <div class="rounded bg-primary/10 p-2">
+            <PageIcon name="key" class="h-6 w-6 text-primary" />
+          </div>
+          <h2 class="text-xl font-semibold text-surface-content">
+            Issued API Keys
+          </h2>
+        </div>
+        <p class="mb-5 text-sm text-secondary">
+          Keys this app got from the API key endpoint. Each one belongs to one
+          user and works like their own key.
+        </p>
+        <div class="grid grid-cols-1 gap-5 sm:grid-cols-3">
+          <DetailField label="Issued" variant="secondary">
+            <span class="text-2xl font-semibold text-surface-content"
+              >{api_keys.issued}</span
+            >
+          </DetailField>
+          <DetailField label="Used in the last week" variant="secondary">
+            <span class="text-2xl font-semibold text-surface-content"
+              >{api_keys.used_last_week}</span
+            >
+          </DetailField>
+          <DetailField label="Last used" variant="secondary">
+            {#if api_keys.last_used_at}<span class="text-surface-content"
+                >{api_keys.last_used_at}</span
+              >{:else}<span class="text-secondary italic text-sm">Never</span
+              >{/if}
+          </DetailField>
+        </div>
+      </section>
+      <section class="border border-primary rounded-xl p-6 bg-dark">
+        <div class="mb-6 flex items-center gap-3">
+          <div class="rounded bg-primary/10 p-2">
             <PageIcon name="link" class="h-6 w-6 text-primary" />
           </div>
           <h2 class="text-xl font-semibold text-surface-content">
@@ -182,7 +224,23 @@
         ><Button unstyled type="submit" class={`${action} bg-yellow`}
           ><PageIcon name="rotate" class="h-5 w-5" /> Rotate Secret</Button
         ></Form
-      >
+      >{#if api_keys.issued > 0}<Form
+          action={adminOauthApplications.revokeApiKeys.path({
+            id: application.id,
+          })}
+          method="post"
+          onsubmit={(e: SubmitEvent) => {
+            if (
+              !confirm(
+                `Revoke all ${api_keys.issued} API keys this app was issued? Anything using them, including editors set up through the app, will stop working.`,
+              )
+            )
+              e.preventDefault();
+          }}
+          ><Button unstyled type="submit" class={`${action} bg-red`}
+            ><PageIcon name="key" class="h-5 w-5" /> Revoke API Keys</Button
+          ></Form
+        >{/if}
       <Button
         unstyled
         href={adminOauthApplications.edit.path({ id: application.id })}

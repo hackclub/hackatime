@@ -133,6 +133,21 @@ class CustomDoorkeeperAuthorizationsControllerTest < ActionDispatch::Integration
     assert_match(/configured with the admin scope/i, inertia.props["error_description"])
   end
 
+  test "only applications approved for the api_keys scope can request it" do
+    # An app without configured scopes passes Doorkeeper's own scope check.
+    @oauth_app.update!(scopes: "")
+    sign_in_as(@user)
+    get "/oauth/authorize", params: authorization_params(scope: "profile api_keys")
+    assert_response :forbidden
+    assert_inertia_component "OAuthAuthorize/Error"
+    assert_match(/approved by Hackatime staff/i, inertia.props["error_description"])
+
+    @oauth_app.update!(scopes: "profile api_keys")
+    get "/oauth/authorize", params: authorization_params(scope: "profile api_keys")
+    assert_response :success
+    assert_inertia_component "OAuthAuthorize/New"
+  end
+
   test "new denies public applications requesting admin scope" do
     enable_admin_scope!
     @oauth_app.update_column(:confidential, false)

@@ -246,11 +246,13 @@ RSpec.describe 'Api::V1::Authenticated', type: :request do
   path '/api/v1/authenticated/api_keys' do
     get('Get API keys') do
       tags 'OAuth2-specific'
-      description 'Returns the API keys for the authenticated user. Requires an OAuth2 access token (Bearer header). Warning: This returns sensitive information.'
+      description 'Returns an API key issued to this app for the authenticated user. Each app gets its own key, which stops working when the user removes the app. Requires an OAuth2 access token with the `api_keys` scope in the Bearer header, which Hackatime staff must approve for the app. ' \
+        'Apps created before the scope existed can call it without the scope until 31 January 2027, except that apps nobody but their owner had authorized by 28 December 2026 only allow the owner. Warning: This returns sensitive information.'
       security [ { Bearer: [] } ]
       produces 'application/json'
 
       response(200, 'successful') do
+        before { Doorkeeper::AccessToken.by_token('dev-api-key-12345').update!(scopes: 'api_keys') }
         let(:Authorization) { "Bearer dev-api-key-12345" }
         schema type: :object,
           properties: {
@@ -261,6 +263,11 @@ RSpec.describe 'Api::V1::Authenticated', type: :request do
 
       response(401, 'unauthorized — Returned when the OAuth access token is missing or invalid.') do
         let(:Authorization) { 'Bearer invalid' }
+        run_test!
+      end
+
+      response(403, 'insufficient scope') do
+        let(:Authorization) { "Bearer dev-api-key-12345" }
         run_test!
       end
     end

@@ -1,0 +1,25 @@
+<h1 class="text-xl font-bold text-gray-900 tracking-tight mt-4 mb-0">
+  <%= "Reminder: " if @final %>Reading API keys now needs staff approval
+</h1>
+<p class="text-base leading-relaxed text-gray-700 mt-4 mb-0">
+  Hi <%= @user.display_name %>, OAuth apps now need the <code>api_keys</code> scope to read a user's API key from <code>/api/v1/authenticated/api_keys</code>, and Hackatime staff have to approve that scope for each app.
+  <%= @applications.size == 1 ? "This app" : "These apps" %> can keep reading API keys without it until <strong><%= @ends_at.strftime("%-d %B %Y at %H:%M %Z") %></strong>:
+</p>
+<ul class="text-base leading-relaxed text-gray-700 mt-4 mb-0">
+  <% @applications.each do |application| %>
+    <li><strong><%= application.name %></strong></li>
+  <% end %>
+</ul>
+<p class="text-base leading-relaxed text-gray-700 mt-4 mb-0">
+  If your app reads API keys, before then:
+</p>
+<ol class="text-base leading-relaxed text-gray-700 mt-2 mb-0">
+  <li>Ask for the <code>api_keys</code> scope in <a href="https://hackclub.slack.com/archives/C07MQ845X1F">#hackatime-help</a> and say what your app needs the key for.</li>
+  <li>Once it's approved, add <code>api_keys</code> to the <code>scope</code> in your authorization URL.</li>
+  <li>Have your users authorize your app again, because the tokens they already have don't include the new scope.</li>
+</ol>
+<p class="text-base leading-relaxed text-gray-700 mt-4 mb-0">
+  If your app doesn't read API keys, you don't need to do anything.
+</p>
+
+<%= render "shared/mailer/button", url: oauth_applications_url, label: "View your OAuth apps" %>

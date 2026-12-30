@@ -109,6 +109,12 @@ Rails.application.configure do
       class: "RevokeExpiredAdminApiKeysJob",
       description: "Revokes admin API keys past expires_at"
     },
+    oauth_api_keys_scope_final_notice: {
+      cron: "0 9 * * *",
+      class: "OauthApiKeysScopeNoticeJob",
+      kwargs: { final: true },
+      description: "Emails OAuth app owners once, in the week before their apps lose API key access"
+    },
     process_account_deletions: {
       cron: "0 2 * * *",
       class: "ProcessAccountDeletionsJob",

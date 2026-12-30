@@ -1512,8 +1512,13 @@ paths:
       summary: Get API keys
       tags:
       - OAuth2-specific
-      description: 'Returns the API keys for the authenticated user. Requires an OAuth2
-        access token (Bearer header). Warning: This returns sensitive information.'
+      description: 'Returns an API key issued to this app for the authenticated user.
+        Each app gets its own key, which stops working when the user removes the app.
+        Requires an OAuth2 access token with the `api_keys` scope in the Bearer header,
+        which Hackatime staff must approve for the app. Apps created before the scope
+        existed can call it without the scope until 31 January 2027, except that apps
+        nobody but their owner had authorized by 28 December 2026 only allow the owner.
+        Warning: This returns sensitive information.'
       security:
       - Bearer: []
       responses:
@@ -1530,6 +1535,8 @@ paths:
         '401':
           description: unauthorized — Returned when the OAuth access token is missing
             or invalid.
+        '403':
+          description: insufficient scope
   "/api/v1/authenticated/heartbeats/latest":
     get:
       summary: Get latest heartbeat
@@ -2741,6 +2748,7 @@ components:
             profile: Read profile information
             read: Read coding activity data
             admin: Access administrative operations
+            api_keys: Read the user's API key (needs staff approval)
     Bearer:
       type: http
       scheme: bearer

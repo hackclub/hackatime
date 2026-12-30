@@ -330,7 +330,8 @@ RSpec.configure do |config|
                 scopes: {
                   profile: 'Read profile information',
                   read: 'Read coding activity data',
-                  admin: 'Access administrative operations'
+                  admin: 'Access administrative operations',
+                  api_keys: "Read the user's API key (needs staff approval)"
                 }
               }
             }
