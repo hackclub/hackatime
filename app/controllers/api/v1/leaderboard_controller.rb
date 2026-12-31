@@ -17,6 +17,7 @@ class Api::V1::LeaderboardController < ApplicationController
     entries = leaderboard.entries.participating
       .joins(:user)
       .where(users: { leaderboard_shadowbanned: false })
+      .where.not(user_id: leaderboard.hidden_user_ids)
       .preload(:user)
       .order(total_seconds: :desc)
       .to_a

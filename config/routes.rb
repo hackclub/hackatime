@@ -61,6 +61,7 @@ Rails.application.routes.draw do
           post :revoke_api_keys
         end
       end
+      get "extension_pages/:id", to: "extension_pages#show", as: :extension_page
     end
   end
 

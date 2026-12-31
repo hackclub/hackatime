@@ -89,9 +89,10 @@ class LeaderboardsController < InertiaController
       country_code: country_code
     )
 
+    hidden_user_ids = leaderboard.hidden_user_ids.to_set
     payload[:entries].reject do |e|
       e.dig(:user, :red) ||
-        (e.dig(:user, :shadowbanned) && e[:user_id] != current_user&.id)
+        ((e.dig(:user, :shadowbanned) || hidden_user_ids.include?(e[:user_id])) && e[:user_id] != current_user&.id)
     end
   end
 
