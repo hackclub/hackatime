@@ -89,8 +89,9 @@ class Api::Hackatime::V1::HackatimeController < ApplicationController
 
       daily_goal = @user.goals.find_by(period: "day")
       if daily_goal && (goal_progress = ProgrammingGoalsProgressService.new(user: @user, goals: [ daily_goal ]).call.first)
-        # Only append the goal text for users with simple_text style AND show_goals_in_statusbar enabled.
-        if @user.simple_text? && @user.show_goals_in_statusbar
+        # Preserve the blank-when-idle preference even if a daily goal exists.
+        show_text_goal = @user.simple_text? || (@user.simple_text_blank_when_idle? && total_seconds.positive?)
+        if show_text_goal && @user.show_goals_in_statusbar
           goal_text = ApplicationController.helpers.short_time_simple(daily_goal.target_seconds)
           result[:data][:grand_total][:text] = "#{result[:data][:grand_total][:text]} / #{goal_text} goal"
         end

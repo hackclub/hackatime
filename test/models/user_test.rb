@@ -33,6 +33,20 @@ class UserTest < ActiveSupport::TestCase
     ActiveJob::Base.queue_adapter = @original_queue_adapter
   end
 
+  test "status bar can remain blank until coding starts without changing the default" do
+    user = create(:user)
+
+    assert_equal "simple_text", user.hackatime_extension_text_type
+    assert_equal "Start coding!", user.format_extension_text(0)
+
+    user.update!(hackatime_extension_text_type: :simple_text_blank_when_idle)
+    assert_equal "", user.reload.format_extension_text(0)
+    assert_equal ApplicationController.helpers.short_time_simple(90), user.format_extension_text(90)
+
+    user.update!(hackatime_extension_text_type: :simple_text)
+    assert_equal "Start coding!", user.format_extension_text(0)
+  end
+
   test "timezone validation preserves IANA identifiers and rejects unknown values" do
     user = create(:user)
     [ "UTC", "America/New_York", "Asia/Kathmandu" ].each do |timezone|

@@ -25,7 +25,8 @@
   let { user, options }: Props = $props();
 
   let goalsDisabled = $derived(
-    user.hackatime_extension_text_type !== "simple_text",
+    user.hackatime_extension_text_type !== "simple_text" &&
+      user.hackatime_extension_text_type !== "simple_text_blank_when_idle",
   );
 </script>
 
@@ -60,7 +61,7 @@
       disabled={goalsDisabled}
       align="start"
       label="Show daily goal in status bar"
-      description={`Appends your daily goal target (e.g. "30m goal") next to your tracked time. Only applies when display style is "Simple text".`}
+      description={`Appends your daily goal target (e.g. "30m goal") next to tracked time in either simple text mode. Blank-when-idle mode stays blank until activity begins.`}
     />
   </Form>
 
