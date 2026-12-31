@@ -4,6 +4,7 @@
   import Row from "./Row.svelte";
   import type {
     LeaderboardEntriesPayload,
+    LeaderboardExtraColumn,
     LeaderboardMeta,
   } from "../../../types";
   import { sessions } from "../../../api";
@@ -21,6 +22,7 @@
     github_uid_blank,
     can_view_telescreen,
     period_type,
+    extra_column,
   }: {
     entries?: LeaderboardEntriesPayload;
     filteredEntries: NonNullable<LeaderboardEntriesPayload["entries"]>;
@@ -30,6 +32,7 @@
     github_uid_blank: boolean;
     can_view_telescreen: boolean;
     period_type: string;
+    extra_column?: LeaderboardExtraColumn | null;
   } = $props();
 
   const githubAuthPath = sessions.githubNew.path();
@@ -66,6 +69,7 @@
           {entry}
           rank={entryRank.get(entry.user_id) ?? 0}
           {can_view_telescreen}
+          extraCell={extra_column?.cells[entry.user_id]}
         />
       {/snippet}
     </WindowVirtualizer>

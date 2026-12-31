@@ -10,6 +10,25 @@ if [ "${WORKER:-false}" = "true" ]; then
   set -- bundle exec good_job start
 fi
 
+# Download the optional private extension (see lib/private_extension.rb). It must
+# never be part of the image, which is public. Keep any earlier copy on failure.
+if [ -n "${HACKATIME_SECRETS_TOKEN}" ]; then
+  extension="tmp/hackatime-secrets"
+  rm -rf "$extension.new"
+  if mkdir -p "$extension.new" &&
+    curl --fail --silent --location --max-time 30 \
+      --header @<(printf 'Authorization: Bearer %s' "$HACKATIME_SECRETS_TOKEN") \
+      --output "$extension.new/archive.tar.gz" \
+      https://api.github.com/repos/hackclub/hackatime-secrets/tarball &&
+    tar -xzf "$extension.new/archive.tar.gz" -C "$extension.new" --strip-components=1; then
+    rm -rf "$extension" "$extension.new/archive.tar.gz"
+    mv "$extension.new" "$extension"
+  else
+    rm -rf "$extension.new"
+    echo "Private extension unavailable; continuing without it."
+  fi
+fi
+
 # If running the rails server then create or migrate existing database
 if [ "${@: -2:1}" == "./bin/rails" ] && [ "${@: -1:1}" == "server" ]; then
   ./bin/rails db:prepare

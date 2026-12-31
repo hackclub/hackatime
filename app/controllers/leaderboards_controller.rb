@@ -9,7 +9,7 @@ class LeaderboardsController < InertiaController
     leaderboard = Leaderboard.current(period_type)
 
     use_og_page(:leaderboards)
-    render inertia: "Leaderboards/Index", props: {
+    props = {
       page_title: @page_title,
       period_type: period_type.to_s,
       scope: leaderboard_scope.to_s,
@@ -21,6 +21,14 @@ class LeaderboardsController < InertiaController
       lost_ai_time: lost_ai_time?(leaderboard),
       entries: InertiaRails.defer { entries_payload(leaderboard, leaderboard_scope, country) }
     }
+    if leaderboard && PrivateExtension.call(:leaderboard_column?, viewer: current_user)
+      props[:extra_column] = InertiaRails.defer(group: "extra_column") do
+        user_ids = visible_entries(leaderboard, leaderboard_scope, country).pluck(:user_id)
+        PrivateExtension.call(:leaderboard_column, leaderboard:, user_ids:)
+      end
+    end
+
+    render inertia: "Leaderboards/Index", props:
   end
 
   private
@@ -73,9 +81,7 @@ class LeaderboardsController < InertiaController
     leaderboard.entries.find_by(user_id: current_user.id)&.lost_ai_time? || false
   end
 
-  def entries_payload(leaderboard, scope, country)
-    return { entries: [], total: 0 } unless leaderboard&.persisted?
-
+  def visible_entries(leaderboard, scope, country)
     country_code = (scope == :country && country[:available]) ? country[:code] : nil
     payload = LeaderboardPageCache.fetch(
       leaderboard: leaderboard,
@@ -83,14 +89,18 @@ class LeaderboardsController < InertiaController
       country_code: country_code
     )
 
-    active_projects = Cache::ActiveProjectsJob.perform_now
-
-    visible_entries = payload[:entries].reject do |e|
+    payload[:entries].reject do |e|
       e.dig(:user, :red) ||
         (e.dig(:user, :shadowbanned) && e[:user_id] != current_user&.id)
     end
+  end
 
-    entries = visible_entries.map do |e|
+  def entries_payload(leaderboard, scope, country)
+    return { entries: [], total: 0 } unless leaderboard&.persisted?
+
+    active_projects = Cache::ActiveProjectsJob.perform_now
+
+    entries = visible_entries(leaderboard, scope, country).map do |e|
       user = e[:user]
       proj = active_projects&.dig(e[:user_id])
       {
@@ -111,7 +121,7 @@ class LeaderboardsController < InertiaController
 
     {
       entries: entries,
-      total: visible_entries.size
+      total: entries.size
     }
   end
 end

@@ -33,6 +33,24 @@ class LeaderboardUpdateJobTest < ActiveJob::TestCase
     assert_operator board.generation_duration_seconds, :>=, 1
   end
 
+  test "a rebuild tells the private extension" do
+    Dir.mktmpdir do |directory|
+      File.write(File.join(directory, "init.rb"), <<~RUBY)
+        module HackatimeSecrets
+          def self.leaderboard_rebuilt = Rails.root.join("#{directory}/entries").write(Leaderboard.current(:daily).entries.count)
+        end
+      RUBY
+      PrivateExtension.load(directory)
+      create_heartbeat_pair(user: create_user(username: "lb_hook", github_uid: "GH_LB_HOOK"), started_at: 1.hour.ago, editor: "vscode")
+
+      LeaderboardUpdateJob.perform_now(:daily, Date.current, force_update: true)
+
+      assert_equal "1", File.read("#{directory}/entries")
+    end
+  ensure
+    PrivateExtension.load
+  end
+
   test "rebuilds exclude opted out users and restore them after rejoining" do
     user = create_user(username: "lb_opt_out", github_uid: "GH_LB_OPT_OUT")
     create_heartbeat_pair(user: user, started_at: 1.hour.ago, editor: "vscode")

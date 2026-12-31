@@ -122,6 +122,20 @@ export type LeaderboardEntriesPayload = {
   total: number;
 };
 
+export type LeaderboardExtraCell = {
+  text: string;
+  value: number | null; // 0 to 1, null when unknown
+  tone: "good" | "warn" | "bad" | "muted";
+  title: string;
+};
+
+export type LeaderboardExtraColumn = {
+  label: string;
+  note: string | null;
+  refreshing: boolean;
+  cells: Record<string, LeaderboardExtraCell>;
+};
+
 export type ActivityGraphData = {
   start_date: string;
   end_date: string;
