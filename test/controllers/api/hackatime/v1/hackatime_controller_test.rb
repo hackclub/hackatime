@@ -515,29 +515,31 @@ class Api::Hackatime::V1::HackatimeControllerTest < ActionDispatch::IntegrationT
   end
 
   test "blank-when-idle status bar appends daily goal text only after activity begins" do
-    user = create(:user, hackatime_extension_text_type: :simple_text_blank_when_idle, show_goals_in_statusbar: true)
-    api_key = create(:api_key, user: user, name: "primary")
-    goal = create(:goal, user: user, period: "day", target_seconds: 30.minutes.to_i)
-    url = "/api/hackatime/v1/users/current/statusbar/today"
-    headers = { "Authorization" => "Bearer #{api_key.token}" }
+    travel_to Time.utc(2026, 12, 29, 12) do
+      user = create(:user, hackatime_extension_text_type: :simple_text_blank_when_idle, show_goals_in_statusbar: true)
+      api_key = create(:api_key, user: user, name: "primary")
+      goal = create(:goal, user: user, period: "day", target_seconds: 30.minutes.to_i)
+      url = "/api/hackatime/v1/users/current/statusbar/today"
+      headers = { "Authorization" => "Bearer #{api_key.token}" }
 
-    get url, headers: headers
-    assert_response :success
-    assert_equal "", response.parsed_body.dig("data", "grand_total", "text")
+      get url, headers: headers
+      assert_response :success
+      assert_equal "", response.parsed_body.dig("data", "grand_total", "text")
 
-    now = Time.current
-    create(:heartbeat, user: user, category: "coding", entity: "app/first.rb", project: "alpha", source_type: :test_entry,
-      time: (now - 1.minute).to_f, type: "file")
-    create(:heartbeat, user: user, category: "coding", entity: "app/second.rb", project: "alpha", source_type: :test_entry,
-      time: now.to_f, type: "file")
+      now = Time.current
+      create(:heartbeat, user: user, category: "coding", entity: "app/first.rb", project: "alpha", source_type: :test_entry,
+        time: (now - 1.minute).to_f, type: "file")
+      create(:heartbeat, user: user, category: "coding", entity: "app/second.rb", project: "alpha", source_type: :test_entry,
+        time: now.to_f, type: "file")
 
-    get url, headers: headers
-    assert_response :success
-    body = response.parsed_body
-    text = body.dig("data", "grand_total", "text")
-    assert_match(/\/ 30m goal\z/, text)
-    assert_operator body.dig("data", "grand_total", "total_seconds"), :>, 0
-    assert_equal goal.target_seconds, body.dig("data", "goal", "target_seconds")
+      get url, headers: headers
+      assert_response :success
+      body = response.parsed_body
+      text = body.dig("data", "grand_total", "text")
+      assert_match(/\/ 30m goal\z/, text)
+      assert_operator body.dig("data", "grand_total", "total_seconds"), :>, 0
+      assert_equal goal.target_seconds, body.dig("data", "goal", "target_seconds")
+    end
   end
 
   test "status bar accepts API keys from the query string" do
