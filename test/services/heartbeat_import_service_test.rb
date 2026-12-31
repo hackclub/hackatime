@@ -108,7 +108,9 @@ class HeartbeatImportServiceTest < ActiveSupport::TestCase
       user_agent: "ua-on-page-2", is_write: true, line_additions: nil, line_deletions: nil, lineno: nil,
       lines: nil, cursorpos: nil, dependencies: [], project_root_count: nil
     }
-    user.heartbeats.create!(legacy_attrs.merge(source_type: :wakapi_import, fields_hash: Heartbeat.generate_fields_hash(legacy_attrs)))
+    # Stored categories have since been normalized; the hash kept the raw one.
+    user.heartbeats.create!(legacy_attrs.merge(category: "coding", source_type: :wakapi_import))
+      .update_column(:fields_hash, Heartbeat.generate_fields_hash(legacy_attrs))
 
     result = HeartbeatImportService.import_from_file(
       { days: [ { date: "2024-10-02", heartbeats: [ exported ] } ] }.to_json, user,

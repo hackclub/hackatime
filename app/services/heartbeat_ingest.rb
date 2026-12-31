@@ -334,7 +334,7 @@ class HeartbeatIngest
   # Import normalization is part of the persisted dedup contract. Keep the
   # pre-parity hash as a lookup alias so re-importing an old dump cannot mint a
   # second row merely because canonical category, project or UA values changed.
-  # heartbeats:normalize_categories rehashed such rows with the normalized
+  # Normalizing stored categories rehashed such rows with the normalized
   # category, so callers also look the alias up with that category.
   def legacy_import_fields_hash(hb, user_agent_info:, resolved_user_agent:, normalized_time:, category: hb[:category] || "coding")
     legacy_user_agent = legacy_parse_user_agent(resolved_user_agent)
@@ -366,9 +366,9 @@ class HeartbeatIngest
   # can change between identical imports. Keep the raw sentinel in the persisted
   # identity so fields_hash remains a pure function of the dump row.
   # Rows stored before categories were normalized hashed the category as the
-  # client sent it. heartbeats:normalize_categories rehashes those rows, but
-  # until it reaches them, and for rows whose hash it keeps, a resend only
-  # matches with the raw category.
+  # client sent it. Normalizing them rehashed the rows whose hash matched their
+  # stored fields and kept the rest, so a resend of those only matches with
+  # the raw category.
   def raw_category_fields_hash(model_attributes, raw, source: nil)
     category = raw[:category]
     return if category.blank? || category == model_attributes["category"]

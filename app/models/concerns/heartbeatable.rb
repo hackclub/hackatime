@@ -343,7 +343,7 @@ module Heartbeatable
     def duration_seconds_boundary_aware(scope, start_time, end_time, excluded_categories: [])
       scope = scope.with_valid_timestamps
       base_scope = scope.model.all.with_valid_timestamps
-      base_scope = base_scope.where.not("LOWER(category) IN (?)", excluded_categories) if excluded_categories.present?
+      base_scope = base_scope.where.not(category: excluded_categories) if excluded_categories.present?
 
       where_values = scope.where_values_hash
       %w[user_id category project deleted_at].each do |key|

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_28_160000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_31_000000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_stat_statements"
@@ -417,6 +417,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_28_160000) do
     t.index ["user_id", "time"], name: "idx_heartbeats_user_time_active", where: "(deleted_at IS NULL)"
     t.index ["user_id", "time"], name: "idx_heartbeats_user_time_project_language", where: "((deleted_at IS NULL) AND (project IS NOT NULL) AND ((project)::text <> ''::text))", include: ["id", "project", "language"]
     t.index ["user_id"], name: "index_heartbeats_on_user_id"
+    t.check_constraint "category::text = lower(btrim(category::text, ' \t\n\r\f\v'::text)) AND (category::text <> ALL (ARRAY[''::character varying, 'ai_coding'::character varying]::text[]))", name: "heartbeats_category_normalized"
   end
 
   create_table "instance_import_sources", force: :cascade do |t|
