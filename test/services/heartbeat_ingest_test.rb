@@ -615,6 +615,20 @@ class HeartbeatIngestTest < ActiveSupport::TestCase
     end
   end
 
+  test "import heartbeat ingest recognizes legacy hashes inferred before the extension overrides" do
+    user = create(:user)
+    raw = { category: "coding", entity: "/home/dev/app.ts", project: "web", time: 1_700_000_000.0, type: "file" }
+    # Stored when the extension lookup inferred XML for .ts.
+    create_legacy_imported_heartbeat(user, raw.merge(language: "XML"))
+
+    assert_no_difference("user.heartbeats.count") do
+      result = HeartbeatIngest.call(user: user, mode: :import, heartbeats: [ raw ])
+
+      assert_equal 0, result.persisted_count
+      assert_equal 1, result.duplicate_count
+    end
+  end
+
   test "direct heartbeat ingest records IDLE window titles from macos-wakatime as Python" do
     user = create(:user)
     user_agent = "wakatime/v2.26.14 (darwin-24.3.0-arm64) go1.26.8 IDLE/3.14.0-3.14.0 macos-wakatime/5.28.5"
