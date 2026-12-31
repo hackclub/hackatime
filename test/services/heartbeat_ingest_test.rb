@@ -835,6 +835,18 @@ class HeartbeatIngestTest < ActiveSupport::TestCase
     assert_raises(HeartbeatIngest::InvalidHeartbeatTime) { ingest.send(:normalize_epoch_time, Float::NAN) }
   end
 
+  test "epoch normalization rejects times more than a day ahead" do
+    ingest = HeartbeatIngest.new(user: build(:user), mode: :direct, heartbeats: [])
+
+    travel_to Time.utc(2026, 12, 31, 12) do
+      ahead = Time.utc(2027, 1, 1, 11).to_f
+      assert_equal ahead, ingest.send(:normalize_epoch_time, ahead)
+      assert_raises(HeartbeatIngest::InvalidHeartbeatTime) { ingest.send(:normalize_epoch_time, Time.utc(2027, 1, 1, 13).to_f) }
+      # Rescaled epochs are checked too.
+      assert_raises(HeartbeatIngest::InvalidHeartbeatTime) { ingest.send(:normalize_epoch_time, Time.utc(2028, 1, 1).to_f * 1_000_000_000) }
+    end
+  end
+
   test "direct heartbeat ingest reports invalid timestamps without persisting them" do
     user = create(:user)
 
