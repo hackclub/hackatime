@@ -62,7 +62,7 @@
           name="user[hackatime_extension_text_template]"
           bind:value={user.hackatime_extension_text_template}
           maxlength={100}
-          placeholder={'Coding for {time} today!'}
+          placeholder={"Coding for {time} today!"}
         />
         <p class="mt-2 text-xs text-surface-content">
           Use &#123;time&#125; to insert your tracked coding time.
