@@ -128,7 +128,6 @@
     return value.toISOString().slice(0, 10);
   };
 
-  // User search and the list of users to show.
   let selected = $state<UserSummary[]>(untrack(() => selected_users));
   let query = $state("");
   let results = $state<UserSummary[]>([]);
@@ -213,7 +212,6 @@
     }
   }
 
-  // The grid.
   const gridWidth = $derived(
     HOUR_LABEL_WIDTH + columns.length * (COLUMN_WIDTH + GUTTER),
   );
@@ -264,7 +262,6 @@
     return epochTop(nowEpoch, dayStart);
   });
 
-  // Trust levels.
   const canMutate = $derived(
     ["admin", "superadmin", "ultraadmin"].includes(current_user.admin_level),
   );
