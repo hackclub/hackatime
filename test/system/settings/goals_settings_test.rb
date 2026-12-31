@@ -56,6 +56,33 @@ class GoalsSettingsTest < ApplicationSystemTestCase
     assert_equal 1, @user.reload.goals.count
   end
 
+  test "goals settings does not show old errors in the next modal" do
+    create(:goal, user: @user, period: "day", target_seconds: 2.hours.to_i, languages: [], projects: [])
+
+    visit my_settings_goals_path
+    click_on "New goal"
+
+    within("[role='dialog']") do
+      click_on "2h"
+      click_on "Create Goal"
+      assert_text "duplicate goal"
+      click_on "Cancel"
+    end
+
+    click_on "New goal"
+    within("[role='dialog']") do
+      assert_text "Set a new target"
+      assert_no_text "duplicate goal"
+      click_on "Cancel"
+    end
+
+    click_on "Edit"
+    within("[role='dialog']") do
+      assert_text "Edit target"
+      assert_no_text "duplicate goal"
+    end
+  end
+
   test "goals settings rejects creating more than five goals" do
     5.times do |index|
       create(

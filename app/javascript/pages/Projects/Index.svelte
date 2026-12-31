@@ -12,7 +12,11 @@
     sessions,
     settingsSlackGithub,
   } from "../../api";
-  import { buildIntervalChange, intervalParams } from "./intervalNav";
+  import {
+    buildIntervalChange,
+    intervalParams,
+    visitWithInterval,
+  } from "./intervalNav";
   import type { ProjectCard as ProjectCardType } from "./types";
 
   let {
@@ -34,7 +38,6 @@
     interval?: string | null;
     from?: string | null;
     to?: string | null;
-    interval_label: string;
     total_projects: number;
     projects_data?: {
       total_time_label: string;
@@ -56,10 +59,16 @@
     intervalParams(interval, from, to).toString(),
   );
 
+  const withArchived = (q: URLSearchParams, archived: boolean) => {
+    if (archived) q.set("show_archived", "true");
+    return q;
+  };
+
   const buildProjectsPath = (nextShowArchived: boolean) => {
-    const q = intervalParams(interval, from, to);
-    if (nextShowArchived) q.set("show_archived", "true");
-    const qs = q.toString();
+    const qs = withArchived(
+      intervalParams(interval, from, to),
+      nextShowArchived,
+    ).toString();
     return qs ? `${indexPath}?${qs}` : indexPath;
   };
 
@@ -87,6 +96,8 @@
     ),
   );
 
+  // These match the grid classes below: minmax(280px, 1fr), gap-5 and pb-5.
+  // The row estimate is a typical card height plus that bottom padding.
   const PROJECT_CARD_MIN_WIDTH = 280;
   const PROJECT_GRID_GAP = 20;
   const PROJECT_ROW_ESTIMATE = 208;
@@ -138,23 +149,14 @@
     nextFrom: string,
     nextTo: string,
   ) => {
-    const q = buildIntervalChange(nextInterval, nextFrom, nextTo);
-    if (show_archived) q.set("show_archived", "true");
-    const qs = q.toString();
-    router.visit(qs ? `${indexPath}?${qs}` : indexPath, {
-      only: [
-        "projects_data",
-        "interval",
-        "from",
-        "to",
-        "interval_label",
-        "total_projects",
-      ],
-      preserveState: true,
-      preserveScroll: true,
-      replace: true,
-      async: true,
-    });
+    visitWithInterval(
+      indexPath,
+      withArchived(
+        buildIntervalChange(nextInterval, nextFrom, nextTo),
+        show_archived,
+      ),
+      ["projects_data", "interval", "from", "to", "total_projects"],
+    );
   };
 
   const openMappingEditor = (project: ProjectCardType) => {

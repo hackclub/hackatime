@@ -44,6 +44,17 @@ class SetupTest < ApplicationSystemTestCase
     assert_text "Fair Play Policy"
   end
 
+  test "back on a directly opened step goes to the previous step" do
+    visit setup_path(step: "terminal-command")
+
+    click_on "Back"
+    assert_text "Are you comfortable with pasting a setup script in your terminal"
+
+    click_on "Back"
+    assert_text "Welcome to Hackatime!"
+    assert_current_path setup_path
+  end
+
   test "codespaces flow walks through the extension install" do
     visit setup_path
 

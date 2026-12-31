@@ -13,6 +13,7 @@
   import TextInput from "../../../components/TextInput.svelte";
   import SectionCard from "./components/SectionCard.svelte";
   import { settingsProfile, sessions } from "../../../api";
+  import { pluralize } from "../../../utils";
 
   type Props = {
     username_max_length: number;
@@ -54,11 +55,12 @@
     errors,
   }: Props = $props();
 
-  function formatCooldown(seconds: number): string {
-    if (seconds <= 0) return "";
+  function resendTooltip(email: Props["emails"][number]): string {
+    if (email.can_resend) return "Resend verification email";
+    if (email.resend_cooldown_seconds <= 0) return "Resend available soon";
 
-    const minutes = Math.ceil(seconds / 60);
-    return `Wait ${minutes} minutes before requesting another verification email`;
+    const minutes = Math.ceil(email.resend_cooldown_seconds / 60);
+    return `Wait ${minutes} ${pluralize(minutes, "minute", "minutes")} before requesting another verification email`;
   }
 </script>
 
@@ -243,10 +245,7 @@
                     sideOffset={6}
                     class="bits-tooltip-content z-[11000] rounded-md border border-surface-200 bg-darkless px-2.5 py-1.5 text-xs text-surface-content shadow-lg shadow-black/30"
                   >
-                    {email.can_resend
-                      ? "Resend verification email"
-                      : formatCooldown(email.resend_cooldown_seconds) ||
-                        "Resend available soon"}
+                    {resendTooltip(email)}
                   </Tooltip.Content>
                 </Tooltip.Portal>
               </Tooltip.Root>

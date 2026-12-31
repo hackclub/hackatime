@@ -15,8 +15,8 @@
 
   let {
     entries,
-    filteredEntries,
-    entryRank,
+    visibleEntries,
+    rankIndexByUserId,
     searchQuery,
     leaderboard,
     github_uid_blank,
@@ -25,8 +25,8 @@
     extra_column,
   }: {
     entries?: LeaderboardEntriesPayload;
-    filteredEntries: NonNullable<LeaderboardEntriesPayload["entries"]>;
-    entryRank: Map<number, number>;
+    visibleEntries: NonNullable<LeaderboardEntriesPayload["entries"]>;
+    rankIndexByUserId: Map<number, number>;
     searchQuery: string;
     leaderboard: LeaderboardMeta;
     github_uid_blank: boolean;
@@ -52,14 +52,14 @@
 {/if}
 
 {#if entries && entries.total > 0}
-  {#if filteredEntries.length === 0}
+  {#if visibleEntries.length === 0}
     <div class="py-16 text-center px-3">
       <h3 class="text-xl font-medium text-surface-content mb-2">No matches</h3>
       <p class="text-muted">No users matching "{searchQuery}".</p>
     </div>
   {:else}
     <WindowVirtualizer
-      data={filteredEntries}
+      data={visibleEntries}
       getKey={(entry: LeaderboardEntry) => entry.user_id}
       itemSize={64}
       bufferSize={2_000}
@@ -67,7 +67,7 @@
       {#snippet children(entry: LeaderboardEntry)}
         <Row
           {entry}
-          rank={entryRank.get(entry.user_id) ?? 0}
+          rank={rankIndexByUserId.get(entry.user_id) ?? 0}
           {can_view_telescreen}
           extraCell={extra_column?.cells[entry.user_id]}
         />

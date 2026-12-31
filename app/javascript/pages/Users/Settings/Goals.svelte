@@ -43,6 +43,7 @@
     } | null;
   };
 
+  // Matches Goal::MAX_GOALS, which the server enforces.
   const MAX_GOALS = 5;
   const QUICK_TARGETS = [
     { label: "15m", seconds: 900 },
@@ -69,9 +70,13 @@
   const defaultPeriod = () =>
     (options.goals.periods[0]?.value as ProgrammingGoal["period"]) || "day";
 
-  // The goal being edited, or null when creating one. The modal is closed when
-  // this whole object is null.
-  let goalModal = $state<{ goal: ProgrammingGoal | null } | null>(null);
+  // goal is the goal being edited, or null when creating one. errors belong to
+  // this opening of the modal only. The modal is closed when this whole
+  // object is null.
+  let goalModal = $state<{
+    goal: ProgrammingGoal | null;
+    errors: string[];
+  } | null>(null);
   let targetAmount = $state(30);
   let targetUnit = $state<"minutes" | "hours">("minutes");
   let selectedPeriod = $state<ProgrammingGoal["period"]>(defaultPeriod());
@@ -79,30 +84,33 @@
   let selectedProjects = $state<string[]>([]);
   let submitting = $state(false);
 
+  // After a rejected save the server sends goal_form, so reopen the modal with
+  // what was submitted and the errors.
   $effect(() => {
     if (!goal_form?.open) {
       goalModal = null;
       return;
     }
-    selectedPeriod =
-      (goal_form.period as ProgrammingGoal["period"]) || defaultPeriod();
-    setFromSeconds(goal_form.target_seconds || 1800);
-    selectedLanguages = goal_form.languages || [];
-    selectedProjects = goal_form.projects || [];
-    goalModal = {
-      goal:
-        goal_form.mode === "edit" && goal_form.goal_id
-          ? ((programming_goals || []).find(
-              (g) => g.id === goal_form.goal_id,
-            ) ?? null)
-          : null,
-    };
+    const editedGoal =
+      goal_form.mode === "edit" && goal_form.goal_id
+        ? (goals.find((g) => g.id === goal_form.goal_id) ?? null)
+        : null;
+    openModal(
+      editedGoal,
+      {
+        period:
+          (goal_form.period as ProgrammingGoal["period"]) || defaultPeriod(),
+        target_seconds: goal_form.target_seconds || 1800,
+        languages: goal_form.languages || [],
+        projects: goal_form.projects || [],
+      },
+      goal_form.errors,
+    );
   });
 
   const currentTargetSeconds = $derived(
     Math.round(Number(targetAmount) * (targetUnit === "hours" ? 3600 : 60)),
   );
-  const modalErrors = $derived(goal_form?.errors ?? []);
 
   function scopeSubtitle(goal: ProgrammingGoal) {
     const parts = [];
@@ -114,24 +122,30 @@
   }
 
   function setFromSeconds(seconds: number) {
-    targetUnit = seconds % 3600 === 0 ? "hours" : "minutes";
-    targetAmount = targetUnit === "hours" ? seconds / 3600 : seconds / 60;
+    const unit = seconds % 3600 === 0 ? "hours" : "minutes";
+    targetUnit = unit;
+    targetAmount = unit === "hours" ? seconds / 3600 : seconds / 60;
+  }
+
+  function openModal(
+    goal: ProgrammingGoal | null,
+    fields: Omit<ProgrammingGoal, "id">,
+    errors: string[] = [],
+  ) {
+    selectedPeriod = fields.period;
+    setFromSeconds(fields.target_seconds);
+    selectedLanguages = [...fields.languages];
+    selectedProjects = [...fields.projects];
+    goalModal = { goal, errors };
   }
 
   function openCreateModal() {
-    selectedPeriod = defaultPeriod();
-    setFromSeconds(options.goals.preset_target_seconds[0] || 1800);
-    selectedLanguages = [];
-    selectedProjects = [];
-    goalModal = { goal: null };
-  }
-
-  function openEditModal(goal: ProgrammingGoal) {
-    selectedPeriod = goal.period;
-    setFromSeconds(goal.target_seconds);
-    selectedLanguages = [...goal.languages];
-    selectedProjects = [...goal.projects];
-    goalModal = { goal };
+    openModal(null, {
+      period: defaultPeriod(),
+      target_seconds: options.goals.preset_target_seconds[0] || 1800,
+      languages: [],
+      projects: [],
+    });
   }
 
   function submit(
@@ -141,7 +155,7 @@
   ) {
     if (submitting) return;
     submitting = true;
-    const options = {
+    const visitOptions = {
       preserveScroll: true,
       onSuccess: () => {
         goalModal = null;
@@ -151,9 +165,9 @@
       },
     };
     if (method === "delete") {
-      router.delete(url, options);
+      router.delete(url, visitOptions);
     } else {
-      router[method](url, data as never, options);
+      router[method](url, data as never, visitOptions);
     }
   }
 
@@ -228,7 +242,7 @@
               variant="surface"
               size="xs"
               class="rounded-md"
-              onclick={() => openEditModal(goal)}
+              onclick={() => openModal(goal, goal)}
               disabled={submitting}
             >
               Edit
@@ -274,7 +288,7 @@
 </SectionCard>
 
 <Modal
-  data={goalModal && { ...goalModal, submitting, errors: modalErrors }}
+  data={goalModal && { ...goalModal, submitting }}
   onClose={() => (goalModal = null)}
   title={goalModal?.goal ? "Edit target" : "Set a new target"}
   maxWidth="max-w-2xl"

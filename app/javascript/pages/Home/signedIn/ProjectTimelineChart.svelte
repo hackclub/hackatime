@@ -1,6 +1,5 @@
 <script lang="ts">
   import { tickIncrement, ticks } from "d3-array";
-  import { Spring } from "svelte/motion";
   import { fade } from "svelte/transition";
   import {
     secondsToDisplay,
@@ -8,7 +7,8 @@
     formatUtcDayMonth,
     formatWeekRange,
   } from "../../../utils";
-  import { CHART_COLORS as PIE_COLORS } from "./utils";
+  import { CHART_COLORS } from "./utils";
+  import { ChartTooltip } from "./chartTooltip.svelte";
 
   let {
     weeklyStats,
@@ -53,7 +53,7 @@
     ...chartProjects.map((p, i) => ({
       key: p,
       label: p,
-      color: PIE_COLORS[i % PIE_COLORS.length],
+      color: CHART_COLORS[i % CHART_COLORS.length],
     })),
     ...(includeOther
       ? [{ key: OTHER_KEY, label: "Other projects", color: "#9ca3af" }]
@@ -76,6 +76,9 @@
     ),
   );
 
+  // Rounds the top of the y axis up to a tick value, like d3-scale's
+  // scaleLinear().domain([0, value]).nice(10). d3-scale is not a dependency,
+  // so this copies its loop.
   const niceUpperBound = (value: number) => {
     if (value === 0) return 1;
 
@@ -104,16 +107,14 @@
   let container = $state<HTMLDivElement>();
   let containerWidth = $state(0);
   let containerHeight = $state(0);
-  let hoveredIndex = $state<number | null>(null);
-  let tooltipData = $state<TimelineDatum | null>(null);
   let pointerX = $state(0);
   let pointerY = $state(0);
   let tooltipWidth = $state(0);
   let tooltipHeight = $state(0);
-  let hideTimeout: ReturnType<typeof setTimeout> | undefined;
 
-  const tooltipX = new Spring<number | null>(null);
-  const tooltipY = new Spring<number | null>(null);
+  const tooltip = new ChartTooltip<{ row: TimelineDatum; index: number }>();
+  const tooltipData = $derived(tooltip.data?.row ?? null);
+  const hoveredIndex = $derived(tooltip.data?.index ?? null);
 
   const width = $derived(
     Math.max(0, containerWidth - PADDING.left - PADDING.right),
@@ -121,6 +122,8 @@
   const height = $derived(
     Math.max(0, containerHeight - PADDING.top - PADDING.bottom),
   );
+  // The band maths copies d3-scale's scaleBand() with paddingInner and
+  // paddingOuter both set to BAND_PADDING and the bars centred.
   const bandStep = $derived(
     data.length > 0
       ? width / Math.max(1, data.length - BAND_PADDING + BAND_PADDING * 2)
@@ -173,33 +176,18 @@
     row: TimelineDatum,
     index: number,
   ) => {
-    if (hideTimeout) clearTimeout(hideTimeout);
-    hoveredIndex = index;
-    tooltipData = row;
+    tooltip.show({ row, index });
     pointerX = event.clientX;
     pointerY = event.clientY;
   };
 
-  const hideTooltip = () => {
-    if (hideTimeout) clearTimeout(hideTimeout);
-    hideTimeout = setTimeout(() => {
-      hideTimeout = undefined;
-      hoveredIndex = null;
-      tooltipData = null;
-    });
-  };
+  const hideTooltip = () => tooltip.hide();
 
+  // New data can remove the hovered week, and an unmounted chart must not
+  // keep a pending hide.
   $effect(() => {
     data;
-
-    if (hideTimeout) clearTimeout(hideTimeout);
-    hideTimeout = undefined;
-    hoveredIndex = null;
-    tooltipData = null;
-
-    return () => {
-      if (hideTimeout) clearTimeout(hideTimeout);
-    };
+    return () => tooltip.clear();
   });
 
   const tooltipItems = $derived(
@@ -232,15 +220,10 @@
     return { left, top };
   });
 
+  // The position depends on the measured tooltip size, so it follows in an
+  // effect rather than in showTooltip.
   $effect(() => {
-    if (tooltipData) {
-      tooltipX.set(tooltipPosition.left, {
-        instant: tooltipX.target === null,
-      });
-      tooltipY.set(tooltipPosition.top, {
-        instant: tooltipY.target === null,
-      });
-    }
+    if (tooltipData) tooltip.moveTo(tooltipPosition.left, tooltipPosition.top);
   });
 </script>
 
@@ -411,8 +394,8 @@
               bind:clientWidth={tooltipWidth}
               bind:clientHeight={tooltipHeight}
               class="lc-tooltip-root disablePointerEvents portaled"
-              style:top={`${tooltipY.current ?? tooltipPosition.top}px`}
-              style:left={`${tooltipX.current ?? tooltipPosition.left}px`}
+              style:top={`${tooltip.y.current ?? tooltipPosition.top}px`}
+              style:left={`${tooltip.x.current ?? tooltipPosition.left}px`}
               transition:fade={{ duration: 100 }}
             >
               <div class="lc-tooltip-container" data-variant="default">

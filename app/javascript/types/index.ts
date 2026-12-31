@@ -165,6 +165,13 @@ export type FilterableDashboardData = {
   top_language: string | null;
   top_editor: string | null;
   top_operating_system: string | null;
+  top_category: string | null;
+  language_colors: Record<string, string>;
+  singular_project: boolean;
+  singular_language: boolean;
+  singular_operating_system: boolean;
+  singular_editor: boolean;
+  singular_category: boolean;
   project_durations: Record<string, number>;
   language_stats: Record<string, number>;
   editor_stats: Record<string, number>;

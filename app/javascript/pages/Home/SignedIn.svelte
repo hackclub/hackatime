@@ -38,6 +38,19 @@
     };
   } = $props();
 
+  let flavorTextElement: HTMLParagraphElement;
+
+  // Scripts inserted through {@html} never run, so the motto counters tick here.
+  $effect(() => {
+    if (!flavor_text) return;
+    const counter = flavorTextElement.querySelector("[data-ticking-seconds]");
+    if (!counter) return;
+    const timer = setInterval(() => {
+      counter.textContent = String(Number(counter.textContent) + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  });
+
   function refreshDashboardData(search: string) {
     router.visit(`${window.location.pathname}${search}`, {
       only: ["dashboard_stats"],
@@ -55,7 +68,10 @@
 
 <div>
   <div class="mb-6 sm:mb-8">
-    <p class="italic text-sm sm:text-base text-muted m-0">
+    <p
+      class="italic text-sm sm:text-base text-muted m-0"
+      bind:this={flavorTextElement}
+    >
       {@html flavor_text}
     </p>
     <h1

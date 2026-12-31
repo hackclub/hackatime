@@ -55,7 +55,7 @@
     aiNoticeDismissed = true;
   }
 
-  const filteredEntries = $derived.by(() => {
+  const matchingEntries = $derived.by(() => {
     if (!entries?.entries) return [];
     const q = searchQuery.trim().toLowerCase();
     if (!q) return entries.entries;
@@ -74,11 +74,11 @@
   });
 
   let sort = $state("rank");
-  const sortedEntries = $derived.by(() => {
-    if (!extra_column || sort === "rank") return filteredEntries;
+  const visibleEntries = $derived.by(() => {
+    if (!extra_column || sort === "rank") return matchingEntries;
     const { cells } = extra_column;
     const direction = sort === "highest" ? -1 : 1;
-    return filteredEntries.toSorted((a, b) => {
+    return matchingEntries.toSorted((a, b) => {
       const x = cells[a.user_id]?.value ?? null;
       const y = cells[b.user_id]?.value ?? null;
       // People without a value go last in either direction.
@@ -99,7 +99,8 @@
     return () => extraColumnPoll.stop();
   });
 
-  const entryRank = $derived.by(() => {
+  // Zero-based position in the server's order, so rank survives search and sort.
+  const rankIndexByUserId = $derived.by(() => {
     const map = new Map<number, number>();
     entries?.entries?.forEach((e, i) => map.set(e.user_id, i));
     return map;
@@ -107,14 +108,7 @@
 
   const dateRangeText = $derived(
     leaderboard?.date_range_text ??
-      (period_type === "last_7_days"
-        ? (() => {
-            const end = new Date();
-            const start = new Date(end);
-            start.setDate(start.getDate() - 6);
-            return `${start.toLocaleDateString("en-US", { month: "long", day: "numeric" })} - ${end.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}`;
-          })()
-        : "Last 24 hours"),
+      (period_type === "last_7_days" ? "Last 7 days" : "Last 24 hours"),
   );
 
   const periodLabel = $derived(
@@ -155,6 +149,7 @@
           <p class="font-medium text-surface-content">
             Some of your AI time isn't counted
           </p>
+          <!-- Keep in step with LeaderboardEntry.credited_ai_seconds. -->
           <p class="text-sm text-muted">
             AI coding counts at 90% for the first 3 hours each day, then less
             and less, up to 4.5 hours a day.
@@ -250,8 +245,8 @@
         {#snippet children()}
           <EntriesList
             {entries}
-            filteredEntries={sortedEntries}
-            {entryRank}
+            {visibleEntries}
+            {rankIndexByUserId}
             {searchQuery}
             {leaderboard}
             {github_uid_blank}

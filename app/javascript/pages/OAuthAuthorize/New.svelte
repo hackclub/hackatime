@@ -49,16 +49,17 @@
     form_data: FormData;
   } = $props();
 
-  const authorizePath = customDoorkeeperAuthorizations.new.path();
+  const authorizePath = customDoorkeeperAuthorizations.create.path();
+  const denyPath = customDoorkeeperAuthorizations.destroy.path();
 
   let authorizing = $state(false);
   let denying = $state(false);
 
-  const scopeIcons: Record<string, IconSource> = {
-    profile: User,
-    read: Eye,
-    admin: ExclamationTriangle,
-    api_keys: Key,
+  const SCOPE_DISPLAY: Record<string, { title: string; icon: IconSource }> = {
+    profile: { title: "Personal profile data", icon: User },
+    read: { title: "Coding activity", icon: Eye },
+    admin: { title: "Administrative access", icon: ExclamationTriangle },
+    api_keys: { title: "Your API key", icon: Key },
   };
 
   const redirectTarget = $derived.by(() => {
@@ -165,22 +166,14 @@
                 class="flex h-7 w-7 shrink-0 items-center justify-center text-muted"
               >
                 <Icon
-                  src={scopeIcons[scope.name] || Check}
+                  src={SCOPE_DISPLAY[scope.name]?.icon ?? Check}
                   size="22"
                   stroke-width="2"
                 />
               </div>
               <div>
                 <p class="text-sm font-semibold text-surface-content">
-                  {scope.name === "profile"
-                    ? "Personal profile data"
-                    : scope.name === "read"
-                      ? "Coding activity"
-                      : scope.name === "admin"
-                        ? "Administrative access"
-                        : scope.name === "api_keys"
-                          ? "Your API key"
-                          : scope.name}
+                  {SCOPE_DISPLAY[scope.name]?.title ?? scope.name}
                 </p>
                 <p class="mt-0.5 text-pretty text-xs leading-normal text-muted">
                   {scope.description}
@@ -194,7 +187,7 @@
       <div class="border-t border-surface-200 bg-surface/30 p-3.5 sm:p-4">
         <div class="grid gap-3 sm:grid-cols-2">
           <form
-            action={authorizePath}
+            action={denyPath}
             method="post"
             onsubmit={() => (denying = true)}
           >

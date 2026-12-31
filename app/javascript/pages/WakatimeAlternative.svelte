@@ -15,6 +15,8 @@
   type Feature = {
     name: string;
     hackatime: string;
+    // Shows the Hackatime cell in the primary colour. It is picked by hand for
+    // rows worth showing off, not worked out from the other columns.
     hackatimeHighlight: boolean;
     wakatimeFree: string;
     wakatimePro: string;

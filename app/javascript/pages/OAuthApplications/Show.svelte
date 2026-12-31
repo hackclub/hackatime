@@ -2,7 +2,9 @@
   import { Form, Link } from "@inertiajs/svelte";
   import Button from "../../components/Button.svelte";
   import DetailField from "../../components/DetailField.svelte";
-  import DestructiveActionModal from "./DestructiveActionModal.svelte";
+  import DestructiveActionModal, {
+    type DestructiveAction,
+  } from "./DestructiveActionModal.svelte";
   import Badge from "./components/Badge.svelte";
   import ChipList from "./components/ChipList.svelte";
   import CopyableCode from "./components/CopyableCode.svelte";
@@ -43,28 +45,26 @@
   type ActionKey = "delete" | "rotate";
   let pending = $state<ActionKey | null>(null);
 
-  const modal = $derived(
-    pending === "delete"
-      ? {
-          title: `Delete ${application.name}?`,
-          description:
-            "This permanently deletes the OAuth application and breaks any integrations using it.",
-          actionPath: doorkeeperApplications.destroy.path({ id }),
-          confirmLabel: "Delete application",
-          method: "delete" as const,
-          confirmStyle: "danger" as const,
-        }
-      : pending === "rotate"
-        ? {
-            title: "Rotate client secret?",
-            description: confirmations.rotate_secret,
-            actionPath: doorkeeperApplications.rotateSecret.path({ id }),
-            confirmLabel: "Rotate secret",
-            method: "post" as const,
-            confirmStyle: "primary" as const,
-          }
-        : null,
-  );
+  const modalActions = $derived<Record<ActionKey, DestructiveAction>>({
+    delete: {
+      title: `Delete ${application.name}?`,
+      description:
+        "This permanently deletes the OAuth application and breaks any integrations using it.",
+      actionPath: doorkeeperApplications.destroy.path({ id }),
+      confirmLabel: "Delete application",
+      method: "delete",
+      confirmStyle: "danger",
+    },
+    rotate: {
+      title: "Rotate client secret?",
+      description: confirmations.rotate_secret,
+      actionPath: doorkeeperApplications.rotateSecret.path({ id }),
+      confirmLabel: "Rotate secret",
+      method: "post",
+      confirmStyle: "primary",
+    },
+  });
+  const modal = $derived(pending ? modalActions[pending] : null);
 
   const openModal = (action: ActionKey) => {
     pending = action;

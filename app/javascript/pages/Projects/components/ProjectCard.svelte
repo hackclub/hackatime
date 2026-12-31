@@ -36,6 +36,7 @@
     onCancelEdit: () => void;
   } = $props();
 
+  // Only projects whose key is safe to put in a URL can be opened or archived.
   const key = $derived(project.url_safe ? project.project_key : null);
   const encodedKey = $derived(key ? encodeProjectName(key) : null);
   const showPath = $derived(
@@ -127,25 +128,19 @@
           <Edit size={20} />
         </Button>
       {/if}
-      {#if key && showArchived}
+      {#if key}
         <Button
           type="button"
           unstyled
           class={actionClass}
-          title="Restore project"
-          onclick={() => onArchive(project, true)}
+          title={showArchived ? "Restore project" : "Archive project"}
+          onclick={() => onArchive(project, showArchived)}
         >
-          <Reply size={20} />
-        </Button>
-      {:else if key && !showArchived}
-        <Button
-          type="button"
-          unstyled
-          class={actionClass}
-          title="Archive project"
-          onclick={() => onArchive(project, false)}
-        >
-          <Archive size={20} />
+          {#if showArchived}
+            <Reply size={20} />
+          {:else}
+            <Archive size={20} />
+          {/if}
         </Button>
       {/if}
     </div>
