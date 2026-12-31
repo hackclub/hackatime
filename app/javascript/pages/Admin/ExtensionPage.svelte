@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { Link } from "@inertiajs/svelte";
+  import { Form, Link } from "@inertiajs/svelte";
   import Button from "../../components/Button.svelte";
   import ValueRing from "../../components/ValueRing.svelte";
   import type { LeaderboardExtraCell } from "../../types";
+  import { adminExtensionPages } from "../../api";
 
   type Person = {
     id: number;
@@ -14,17 +15,34 @@
     link: { label: string; href: string };
   };
 
+  type Setting = {
+    label: string;
+    value: number;
+    min: number;
+    max: number;
+    hints: Record<string, string>;
+  };
+
   let {
+    id,
     title,
     description,
     empty_text,
     people,
+    setting,
   }: {
+    id: string;
     title: string;
     description: string;
     empty_text: string;
     people: Person[];
+    setting?: Setting | null;
   } = $props();
+
+  let value = $state(0);
+  $effect(() => {
+    if (setting) value = setting.value;
+  });
 </script>
 
 <svelte:head>
@@ -46,6 +64,55 @@
       {people.length === 1 ? "person" : "people"}
     </div>
   </header>
+
+  {#if setting}
+    <Form
+      action={adminExtensionPages.update.path({ id })}
+      method="patch"
+      options={{ preserveScroll: true }}
+      class="rounded-xl border border-surface-200 bg-elevated p-4"
+    >
+      {#snippet children({ processing }: { processing: boolean })}
+        <div class="flex items-baseline justify-between gap-4">
+          <label
+            for="extension-setting"
+            class="text-sm font-medium text-surface-content"
+            >{setting.label}</label
+          >
+          <output
+            for="extension-setting"
+            class="text-lg font-semibold text-surface-content tabular-nums"
+            >{value}%</output
+          >
+        </div>
+        <input
+          id="extension-setting"
+          type="range"
+          name="value"
+          min={setting.min}
+          max={setting.max}
+          bind:value
+          aria-describedby="extension-setting-hint"
+          class="mt-3 w-full cursor-pointer accent-primary"
+        />
+        <div class="mt-3 flex items-center justify-between gap-4">
+          <p
+            id="extension-setting-hint"
+            class="text-sm text-muted tabular-nums"
+          >
+            {setting.hints[value]}
+          </p>
+          <Button
+            type="submit"
+            size="sm"
+            class="shrink-0"
+            disabled={processing || value === setting.value}
+            >{processing ? "Saving..." : "Save"}</Button
+          >
+        </div>
+      {/snippet}
+    </Form>
+  {/if}
 
   {#if people.length === 0}
     <div
@@ -85,7 +152,9 @@
               <p class="mt-0.5 text-sm text-muted">{person.detail}</p>
             </div>
           </div>
-          <div class="flex shrink-0 flex-wrap items-center justify-between gap-4">
+          <div
+            class="flex shrink-0 flex-wrap items-center justify-between gap-2 sm:gap-4"
+          >
             <div class="flex flex-wrap gap-3 sm:gap-4">
               {#each person.values as value (value.label)}
                 <div class="flex items-center gap-2">

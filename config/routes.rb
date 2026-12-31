@@ -61,7 +61,7 @@ Rails.application.routes.draw do
           post :revoke_api_keys
         end
       end
-      resources :extension_pages, only: [ :show ]
+      resources :extension_pages, only: [ :show, :update ]
     end
   end
 
