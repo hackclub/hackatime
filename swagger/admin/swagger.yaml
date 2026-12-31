@@ -1987,8 +1987,8 @@ paths:
         '404':
           description: user not found
         '422':
-          description: missing id — Returned ("who?") when none of id, user_id or
-            hca_id is supplied.
+          description: missing id — Returned ("user id required") when none of id,
+            user_id or hca_id is supplied.
           content:
             application/json:
               schema:

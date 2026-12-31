@@ -10,13 +10,16 @@ class HeartbeatImportRunner < ApplicationService
   REMOTE_REFRESH_THROTTLE = 5.seconds
   TMP_DIR = Rails.root.join("tmp", "heartbeat_imports")
 
-  class ActiveImportError < StandardError; end
+  class ActiveImportError < StandardError
+    def initialize(message = "Another import is already in progress.") = super
+  end
+
   class CooldownError < StandardError
     attr_reader :retry_at
 
     def initialize(retry_at)
       @retry_at = retry_at
-      super("Remote imports are limited to once every 8 minutes.")
+      super("Remote imports are limited to once every #{HeartbeatImportRun::COOLDOWN.inspect}.")
     end
   end
 
@@ -43,8 +46,6 @@ class HeartbeatImportRunner < ApplicationService
 
     HeartbeatImportJob.perform_later(run.id, file_path)
     run
-  rescue ActiveRecord::RecordNotUnique
-    raise ActiveImportError, "Another import is already in progress."
   end
 
   def self.start_remote_import(user:, provider:, api_key:)
@@ -56,8 +57,6 @@ class HeartbeatImportRunner < ApplicationService
 
     HeartbeatImportDumpJob.perform_later(run.id)
     run
-  rescue ActiveRecord::RecordNotUnique
-    raise ActiveImportError, "Another import is already in progress."
   end
 
   def self.start_wakatime_download_link_import(user:, download_url:)
@@ -70,8 +69,6 @@ class HeartbeatImportRunner < ApplicationService
     run = create_run!(user, source_kind: :wakatime_download_link)
     queue_remote_download(run:, download_url:, remote_dump_status: "Manual download link received")
     run
-  rescue ActiveRecord::RecordNotUnique
-    raise ActiveImportError, "Another import is already in progress."
   end
 
   def self.find_run(user:, import_id:) = user.heartbeat_import_runs.find_by(id: import_id)
@@ -157,7 +154,7 @@ class HeartbeatImportRunner < ApplicationService
   rescue => e
     run = HeartbeatImportRun.includes(:user).find_by(id: import_run_id)
     fail_run!(run, message: e.message) if run && !run.terminal?
-    report_error(e, message: "HeartbeatImportDumpJob failed")
+    report_error(e, message: "HeartbeatImportJob failed")
   ensure
     if file_path.present?
       FileUtils.rm_f(file_path)
@@ -253,17 +250,14 @@ class HeartbeatImportRunner < ApplicationService
     send_completion_email(run)
   end
 
-  def self.fail_run!(
-    run, message:,
-    imported_count: run.imported_count, skipped_count: run.skipped_count,
-    errors_count: run.errors_count,
-    remote_dump_status: run.remote_dump_status.presence || "failed",
-    notify: true
-  )
+  # Counts and dump status not passed in keep what the run already holds.
+  def self.fail_run!(run, message:, imported_count: nil, skipped_count: nil, errors_count: nil, remote_dump_status: nil, notify: true)
     run.update!(
       state: :failed,
-      imported_count:, skipped_count:, errors_count:,
-      remote_dump_status: run.remote? ? remote_dump_status : run.remote_dump_status,
+      imported_count: imported_count || run.imported_count,
+      skipped_count: skipped_count || run.skipped_count,
+      errors_count: errors_count || run.errors_count,
+      remote_dump_status: run.remote? ? remote_dump_status || run.remote_dump_status.presence || "failed" : run.remote_dump_status,
       message: "Import failed: #{message}",
       error_message: message,
       finished_at: Time.current
@@ -312,7 +306,7 @@ class HeartbeatImportRunner < ApplicationService
   def self.import_source_name(run) = run.hackatime_v1_dump? ? "Hackatime v1" : "WakaTime"
 
   def self.ensure_no_active_import!(user)
-    raise ActiveImportError, "Another import is already in progress." if HeartbeatImportRun.active_for(user)
+    raise ActiveImportError if HeartbeatImportRun.active_for(user)
   end
 
   def self.ensure_remote_cooldown!(user)
@@ -343,6 +337,12 @@ class HeartbeatImportRunner < ApplicationService
       message: "Queued import.",
       **extra
     )
+  rescue ActiveRecord::RecordNotUnique
+    # The unique index on active runs catches a race that ensure_no_active_import! misses.
+    raise ActiveImportError
   end
-  private_class_method :create_run!
+
+  private_class_method :dump_job_pending_for?, :import_file_streaming, :load_import_context,
+    :complete_run!, :clear_sensitive_fields!, :send_completion_email, :send_failure_email,
+    :send_import_email, :create_run!
 end

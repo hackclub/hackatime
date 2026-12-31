@@ -1,6 +1,10 @@
 class Admin::AdminUsersController < Admin::BaseController
   include AdminLevelChangeMessages
 
+  # Highest rank first, the order the page shows them in.
+  LEVELS_BY_RANK = User::ADMIN_LEVEL_RANK.keys.reverse.freeze
+  STAFF_LEVELS = (LEVELS_BY_RANK - [ "default" ]).freeze
+
   def index
     render inertia: "Admin/AdminUsers", props: {
       groups: -> { admin_groups },
@@ -29,11 +33,10 @@ class Admin::AdminUsersController < Admin::BaseController
   def inertia_layout_props = super.merge(full_width: true)
 
   def admin_groups
-    levels = %w[ultraadmin superadmin admin viewer]
-    users = User.where(admin_level: levels).order(:slack_username).to_a
+    users = User.where(admin_level: STAFF_LEVELS).order(:slack_username).to_a
     keys = AdminApiKey.active.where(user_id: users.map(&:id)).order(:created_at).group_by(&:user_id)
     groups = users.group_by(&:admin_level)
-    levels.to_h do |level|
+    STAFF_LEVELS.to_h do |level|
       [ level, groups.fetch(level, []).map { |user| serialize_user(user, keys: keys.fetch(user.id, [])) } ]
     end
   end
@@ -45,7 +48,7 @@ class Admin::AdminUsersController < Admin::BaseController
   end
 
   def serialize_user(user, all_actions: false, keys: nil)
-    levels = all_actions ? %w[ultraadmin superadmin admin viewer] : %w[ultraadmin superadmin admin viewer default]
+    levels = all_actions ? STAFF_LEVELS : LEVELS_BY_RANK
     { id: user.id, display_name: user.display_name, avatar_url: user.avatar_url, slack_uid: user.slack_uid,
       admin_level: user.admin_level, allowed_levels: levels.select { |level| current_user.can_change_admin_level_of?(user, level) },
       admin_api_keys: keys&.map { |key| serialize_key(key) } }.compact

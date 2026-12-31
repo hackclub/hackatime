@@ -40,7 +40,7 @@ class DeletionRequestsController < InertiaController
     end
 
     redirect_uri = hca_deletion_callback_url
-    hca_id = User.hca_id_from_token(params[:code], redirect_uri)
+    hca_id = User.hca_id_from_code(params[:code], redirect_uri)
     unless hca_id.present? && hca_id == pending_request["hca_id"]
       report_message("HCA deletion step-up identity did not match User ##{current_user.id}")
       return redirect_to(my_settings_path, alert: "Please verify with the Hack Club Account linked to Hackatime.")

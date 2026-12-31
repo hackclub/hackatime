@@ -23,6 +23,10 @@ class HeartbeatImportDumpClient
   WAKATIME_OAUTH_SCOPES = "read_heartbeats,read_stats.editors,read_stats.machines".freeze
   TIMEOUTS = { connect: 5, read: 60, write: 15 }.freeze
   DOWNLOAD_ACCEPT = "application/json,application/octet-stream,*/*".freeze
+  # Timeouts and dropped connections are worth retrying, so every request raises TransientError for them.
+  NETWORK_ERRORS = [ HTTP::TimeoutError, HTTP::ConnectionError ].freeze
+
+  def self.transient_status?(status) = status == 408 || status == 429 || status >= 500
 
   def initialize(source_kind:, api_key:)
     @source_kind = source_kind.to_s
@@ -46,7 +50,7 @@ class HeartbeatImportDumpClient
     response = HTTP.follow.timeout(TIMEOUTS).headers(download_headers(download_url)).get(download_url)
     handle_response_errors(response)
     response.to_s
-  rescue HTTP::TimeoutError, HTTP::ConnectionError => e
+  rescue *NETWORK_ERRORS => e
     raise TransientError, e.message
   end
 
@@ -78,7 +82,7 @@ class HeartbeatImportDumpClient
     token
   rescue JSON::ParserError
     raise AuthenticationError.new("WakaTime returned an invalid token response", status: response.status.to_i)
-  rescue HTTP::TimeoutError, HTTP::ConnectionError => e
+  rescue *NETWORK_ERRORS => e
     raise TransientError, e.message
   end
 
@@ -90,9 +94,9 @@ class HeartbeatImportDumpClient
       client_id: ENV["WAKATIME_CLIENT_ID"], client_secret: ENV["WAKATIME_CLIENT_SECRET"], token:
     })
     status = response.status.to_i
-    raise TransientError.new("WakaTime token revocation failed (#{status})", status:) if status == 408 || status == 429 || status >= 500
+    raise TransientError.new("WakaTime token revocation failed (#{status})", status:) if transient_status?(status)
     raise RequestError.new("WakaTime token revocation failed (#{status})", status:) unless response.status.success?
-  rescue HTTP::TimeoutError, HTTP::ConnectionError => e
+  rescue *NETWORK_ERRORS => e
     raise TransientError, e.message
   end
 
@@ -111,7 +115,7 @@ class HeartbeatImportDumpClient
     response = json.nil? ? request.public_send(method, url) : request.public_send(method, url, json:)
     handle_response_errors(response, method:, path:)
     JSON.parse(response.to_s)
-  rescue HTTP::TimeoutError, HTTP::ConnectionError => e
+  rescue *NETWORK_ERRORS => e
     raise TransientError, e.message
   rescue JSON::ParserError
     raise RequestError, "Invalid JSON response"
@@ -128,12 +132,15 @@ class HeartbeatImportDumpClient
   def handle_response_errors(response, method: nil, path: nil)
     status = response.status.to_i
     raise AuthenticationError.new("Authentication failed (#{status})", status:) if [ 401, 403 ].include?(status)
-    raise TransientError.new("Request failed with status #{status}", status:) if status == 408 || status == 429 || status >= 500
+    raise TransientError.new("Request failed with status #{status}", status:) if self.class.transient_status?(status)
     raise ExistingDumpError.new("An export already exists.", status:) if existing_dump?(response, status:, method:, path:)
     raise ManualDownloadLinkRequiredError.new("WakaTime requires a recent export download link.", status:) if manual_download_link_required?(status:, method:, path:)
     raise RequestError.new("Request failed with status #{status}", status:) unless response.status.success?
   end
 
+  # WakaTime allows one export every 7 days and answers a new request with 400, so
+  # the user must paste the link to their last export instead. This runs after
+  # existing_dump?, because a 400 about an export that is still listed can reuse it.
   def manual_download_link_required?(status:, method:, path:)
     status == 400 && @source_kind == "wakatime_dump" && method == :post && path == "/users/current/data_dumps"
   end

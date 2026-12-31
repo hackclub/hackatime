@@ -46,12 +46,17 @@ Rails.application.routes.draw do
 
   resources :extensions, only: [ :index ], export: true
 
-  constraints AdminLevelConstraint.new(:ultraadmin) do
+  ultraadmins = AdminLevelConstraint.new(:ultraadmin)
+  superadmins = AdminLevelConstraint.new(:superadmin, :ultraadmin)
+  admins = AdminLevelConstraint.new(:admin, :superadmin, :ultraadmin)
+  admins_and_viewers = AdminLevelConstraint.new(:viewer, :admin, :superadmin, :ultraadmin)
+
+  constraints ultraadmins do
     mount GoodJob::Engine => "good_job"
     mount Flipper::UI.app(Flipper) => "flipper", as: :flipper
   end
 
-  constraints AdminLevelConstraint.new(:superadmin, :ultraadmin) do
+  constraints superadmins do
     namespace :admin, defaults: { export: true } do
       resources :admin_users, only: [ :index, :update ]
       resources :oauth_applications, only: [ :index, :show, :edit, :update ] do
@@ -65,8 +70,8 @@ Rails.application.routes.draw do
     end
   end
 
-  # Read-only admin surfaces — viewers are allowed.
-  constraints AdminLevelConstraint.new(:superadmin, :admin, :viewer, :ultraadmin) do
+  # Read-only admin surfaces, so viewers are allowed.
+  constraints admins_and_viewers do
     namespace :admin, defaults: { export: true } do
       get "timeline", to: "timeline#show", as: :timeline
       get "timeline/search_users", to: "timeline#search_users"
@@ -80,7 +85,7 @@ Rails.application.routes.draw do
     end
   end
 
-  constraints AdminLevelConstraint.new(:superadmin, :admin, :ultraadmin) do
+  constraints admins do
     namespace :admin, defaults: { export: true } do
       resources :deletion_requests, only: [ :index, :show, :new, :create ] do
         get :confirm, on: :collection
@@ -112,10 +117,6 @@ Rails.application.routes.draw do
   # Reveal health status on /up that returns 200 if the app boots with no exceptions, otherwise 500.
   # Can be used by load balancers and uptime monitors to verify that the app is live.
   get "up" => "rails/health#show", as: :rails_health_check
-
-  # Render dynamic PWA files from app/views/pwa/* (remember to link manifest in application.html.erb)
-  # get "manifest" => "rails/pwa#manifest", as: :pwa_manifest
-  # get "service-worker" => "rails/pwa#service_worker", as: :pwa_service_worker
 
   resources :static_pages, only: [ :index ] do
     collection do
@@ -150,7 +151,7 @@ Rails.application.routes.draw do
   # Docs routes
   post "docs/feedback", to: "documentation_feedbacks#create", format: false
 
-  constraints AdminLevelConstraint.new(:admin, :superadmin, :ultraadmin) do
+  constraints admins do
     patch "users/:id/update_trust_level", to: "users#update_trust_level", as: :update_trust_level_user, export: true
   end
 
@@ -244,7 +245,7 @@ Rails.application.routes.draw do
 
   post "/sailors_log/slack/commands", to: "slack#create"
 
-  get "/hackatime/v1", to: redirect("/", status: 302) # some clients seem to link this as the user's dashboard instead of /api/v1/hackatime
+  get "/hackatime/v1", to: redirect("/", status: 302) # some clients seem to link this as the user's dashboard
   # API routes
   namespace :api do
     # This is our own API– don't worry about compatibility.
@@ -285,7 +286,6 @@ Rails.application.routes.draw do
         get "streak", to: "streak#show"
         get "projects", to: "projects#index"
         get "project_time", to: "project_time#show"
-        # get "projects/:name", to: "projects#show", constraints: { name: /.+/ }
         get "heartbeats/latest", to: "heartbeats#latest"
         get "api_keys", to: "api_keys#index"
       end
@@ -358,7 +358,7 @@ Rails.application.routes.draw do
     # Everything in this namespace conforms to wakatime.com's API.
     namespace :hackatime do
       namespace :v1 do
-        get "/", to: redirect("/", status: 302) # some clients seem to link this as the user's dashboard instead of /api/v1/hackatime
+        get "/", to: redirect("/", status: 302) # some clients seem to link /api/hackatime/v1 as the user's dashboard
         get "/users/:id", to: "hackatime#show_user"
         get "/users/:id/summaries", to: "hackatime#summaries"
         get "/users/:id/statusbar/today", to: "hackatime#status_bar_today"

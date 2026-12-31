@@ -11,17 +11,11 @@ class User < ApplicationRecord
 
   USERNAME_MAX_LENGTH = 21 # going over 21 overflows the navbar
   DISPLAY_NAME_MAX_LENGTH = 80
+  HOME_FOLDER_PROJECT_WARNING_FLAG = :home_folder_project_warning
+  HOME_FOLDER_PROJECT_WARNING_AFTER = 10.minutes
 
   has_paper_trail
 
-  after_create :subscribe_to_default_lists
-  after_create_commit :schedule_welcome_email
-  after_create_commit :schedule_onboarding_check_in_email
-  after_update_commit :clear_leaderboard_page_cache, if: -> { saved_change_to_leaderboard_shadowban_state? || saved_change_to_trust_level? || saved_change_to_leaderboard_opt_out? }
-  after_update_commit :clear_sailors_log_leaderboards, if: :saved_change_to_leaderboard_opt_out?
-  before_validation :normalize_username
-  before_validation :normalize_display_name_override
-  before_validation :normalize_timezone
   # Unused. Drop these once no running release still loads them.
   self.ignored_columns += %w[
     profile_bio profile_github_url profile_twitter_url profile_bluesky_url
@@ -29,6 +23,19 @@ class User < ApplicationRecord
   ]
 
   encrypts :slack_access_token, :github_access_token, :hca_access_token
+
+  # Callbacks are declared before the associations, which add callbacks of
+  # their own, because Rails runs each kind in the order it was declared.
+  after_create :subscribe_to_default_lists
+  after_create_commit :schedule_welcome_email
+  after_create_commit :schedule_onboarding_check_in_email
+  after_update_commit :clear_leaderboard_page_cache, if: -> { saved_change_to_leaderboard_shadowban_state? || saved_change_to_trust_level? || saved_change_to_leaderboard_opt_out? }
+  after_update_commit :clear_sailors_log_leaderboards, if: :saved_change_to_leaderboard_opt_out?
+  after_update_commit :invalidate_activity_graph_cache, if: :saved_change_to_timezone?
+  after_update_commit :schedule_dashboard_rollup_refresh, if: :saved_change_to_timezone?
+  before_validation :normalize_username
+  before_validation :normalize_display_name_override
+  before_validation :normalize_timezone
 
   validates :slack_uid, uniqueness: true, allow_nil: true
   validates :github_uid, uniqueness: { conditions: -> { where.not(github_access_token: nil) } }, allow_nil: true
@@ -50,20 +57,12 @@ class User < ApplicationRecord
   attribute :default_timezone_leaderboard, :boolean, default: true
   attribute :show_goals_in_statusbar, :boolean, default: true
 
-  def country_name = ISO3166::Country.new(country_code).common_name
-
   enum :trust_level, {
     blue: 0,     # unscored
     red: 1,      # convicted
     green: 2,    # trusted
     yellow: 3    # suspected (invisible to user)
   }
-
-  def self.mask_trust_level(level)
-    level.to_s == "yellow" ? "blue" : level.to_s
-  end
-
-  def public_trust_level = self.class.mask_trust_level(trust_level)
 
   enum :admin_level, {
     default: 0,   # pleebs
@@ -84,6 +83,9 @@ class User < ApplicationRecord
     "ultraadmin" => 4
   }.freeze
 
+  # Levels that may use the admin tools that change data. Viewers are read-only.
+  ADMIN_LEVELS = %w[admin superadmin ultraadmin].freeze
+
   enum :theme, {
     standard: 0,
     midnight: 11,
@@ -99,104 +101,12 @@ class User < ApplicationRecord
     amoled: 10
   }
 
-  # Look up a user by numeric ID, slack_uid, hca_id, or username
-  def self.lookup_by_identifier(id)
-    return nil if id.blank?
-
-    numeric_id = id.to_i if id.match?(/^\d+$/)
-    relation = where(slack_uid: id).or(where(hca_id: id)).or(where(username: id))
-    relation = where(id: numeric_id).or(relation) if numeric_id
-
-    candidates = relation.to_a
-    lookup_order = [
-      numeric_id && ->(u) { u.id == numeric_id },
-      ->(u) { u.slack_uid == id },
-      ->(u) { u.hca_id == id },
-      ->(u) { u.username == id }
-    ].compact
-    lookup_order.each { |matcher| match = candidates.find(&matcher); return match if match }
-    nil
-  end
-
-  def can_convict_users? = admin_level_superadmin? || admin_level_ultraadmin?
-  def can_manage_oauth_applications? = admin_level_superadmin? || admin_level_ultraadmin?
-  def can_leaderboard_shadowban_users? = admin_level.in?(%w[admin superadmin ultraadmin])
-  def can_view_query_stats? = admin_level.in?(%w[viewer admin superadmin ultraadmin])
-  def admin_level_rank = ADMIN_LEVEL_RANK[admin_level.to_s] || 0
-
-  def can_impersonate?(target_user)
-    admin_level.in?(%w[admin superadmin ultraadmin]) && can_act_on?(target_user)
-  end
-
-  # True if `self` is allowed to set `target_user`'s admin_level to `new_level`.
-  # Rules: only superadmin+ can change admin_level; no self-change; actor must
-  # strictly outrank target's current level and be at/above the rank being
-  # granted; granting `ultraadmin` requires `ultraadmin`.
-  def can_change_admin_level_of?(target_user, new_level)
-    return false unless ADMIN_LEVEL_RANK.key?(new_level.to_s)
-    return false unless admin_level_superadmin? || admin_level_ultraadmin?
-    return false unless can_act_on?(target_user)
-    return false unless admin_level_rank >= (ADMIN_LEVEL_RANK[new_level.to_s] || 0)
-    return false if new_level.to_s == "ultraadmin" && !admin_level_ultraadmin?
-
-    true
-  end
-
-  # True if `self` is allowed to set `target_user`'s trust_level to `new_level`.
-  # Rules: only admin+ can change trust; no self-change; actor must strictly
-  # outrank target; setting `red` requires `can_convict_users?`.
-  def can_change_trust_of?(target_user, new_level)
-    return false unless self.class.trust_levels.key?(new_level.to_s)
-    return false unless admin_level.in?(%w[admin superadmin ultraadmin])
-    return false unless can_act_on?(target_user)
-    return false if new_level.to_s == "red" && !can_convict_users?
-
-    true
-  end
-
-  # Change a user's admin_level. Returns false on auth failure or invalid level.
-  def set_admin_level(level, changed_by_user:) = change_level!(:admin_level, level, changed_by_user: changed_by_user)
-
-  # Change a user's trust_level. Returns false on auth failure or invalid level.
-  def set_trust(level, changed_by_user:, reason: nil, notes: nil)
-    change_level!(:trust_level, level, changed_by_user: changed_by_user) do |previous_level, new_level|
-      trust_level_audit_logs.create!(
-        changed_by: changed_by_user,
-        previous_trust_level: previous_level,
-        new_trust_level: new_level,
-        reason: reason,
-        notes: notes
-      )
-    end
-  end
-  # ex: .set_trust(:green, changed_by_user: admin) or set_trust(:red, changed_by_user: admin)
-
-  def set_leaderboard_shadowban(banned:, changed_by_user:, reason: nil, expires_at: nil)
-    return false unless changed_by_user.is_a?(User)
-    return false unless changed_by_user.can_leaderboard_shadowban_users?
-    return false if changed_by_user == self
-    return false unless changed_by_user.admin_level_rank > admin_level_rank
-
-    if banned
-      expires_at, expiry_valid = coerce_shadowban_expiration(expires_at)
-      unless expiry_valid
-        errors.add(:leaderboard_shadowban_expires_at, "is invalid")
-        return false
-      end
-    end
-
-    saved = update(
-      leaderboard_shadowbanned: banned,
-      leaderboard_shadowban_reason: banned ? reason.to_s.strip : nil,
-      leaderboard_shadowbanned_by: banned ? changed_by_user : nil,
-      leaderboard_shadowban_expires_at: banned ? expires_at : nil
-    )
-    schedule_leaderboard_shadowban_expiration if saved && banned && leaderboard_shadowban_expires_at.present?
-    saved
-  rescue ActiveRecord::ActiveRecordError => e
-    Rails.logger.error("set_leaderboard_shadowban failed for user #{id}: #{e.class}: #{e.message}")
-    false
-  end
+  enum :hackatime_extension_text_type, {
+    simple_text: 0,
+    clock_emoji: 1,
+    compliment_text: 2,
+    custom_text: 3
+  }
 
   has_many :heartbeats
   has_many :heartbeat_exclusions, dependent: :destroy
@@ -219,6 +129,21 @@ class User < ApplicationRecord
     class_name: "SailorsLog"
 
   has_many :heartbeat_import_runs, dependent: :destroy
+
+  has_many :trust_level_audit_logs, dependent: :destroy
+  has_many :trust_level_changes_made, class_name: "TrustLevelAuditLog", foreign_key: "changed_by_id", dependent: :destroy
+  has_many :deletion_requests, dependent: :restrict_with_error
+  has_many :deletion_approvals, class_name: "DeletionRequest", foreign_key: "admin_approved_by_id"
+
+  has_many :access_grants,
+           class_name: "Doorkeeper::AccessGrant",
+           foreign_key: :resource_owner_id,
+           dependent: :delete_all
+
+  has_many :access_tokens,
+           class_name: "Doorkeeper::AccessToken",
+           foreign_key: :resource_owner_id,
+           dependent: :delete_all
 
   scope :search_identity, ->(term) {
     term = term.to_s.strip
@@ -243,19 +168,109 @@ class User < ApplicationRecord
   scope :leaderboard_shadowbanned, -> { where(leaderboard_shadowbanned: true) }
   scope :leaderboard_participants, -> { where(leaderboard_opt_out: false) }
 
-  def saved_change_to_leaderboard_shadowban_state?
-    saved_change_to_leaderboard_shadowbanned? ||
-      saved_change_to_leaderboard_shadowban_reason? ||
-      saved_change_to_leaderboard_shadowbanned_by_id? ||
-      saved_change_to_leaderboard_shadowban_expires_at?
+  def self.mask_trust_level(level)
+    level.to_s == "yellow" ? "blue" : level.to_s
   end
 
-  def clear_leaderboard_page_cache
-    LeaderboardPageCache.clear!
+  # Look up a user by numeric ID, slack_uid, hca_id, or username
+  def self.lookup_by_identifier(id)
+    return nil if id.blank?
+
+    numeric_id = id.to_i if id.match?(/^\d+$/)
+    relation = where(slack_uid: id).or(where(hca_id: id)).or(where(username: id))
+    relation = where(id: numeric_id).or(relation) if numeric_id
+
+    candidates = relation.to_a
+    lookup_order = [
+      numeric_id && ->(u) { u.id == numeric_id },
+      ->(u) { u.slack_uid == id },
+      ->(u) { u.hca_id == id },
+      ->(u) { u.username == id }
+    ].compact
+    lookup_order.each { |matcher| match = candidates.find(&matcher); return match if match }
+    nil
   end
 
-  private def clear_sailors_log_leaderboards
-    SailorsLogLeaderboard.clear_cache!
+  def country_name = ISO3166::Country.new(country_code).common_name
+  def public_trust_level = self.class.mask_trust_level(trust_level)
+
+  def can_convict_users? = admin_level_superadmin? || admin_level_ultraadmin?
+  def can_manage_oauth_applications? = admin_level_superadmin? || admin_level_ultraadmin?
+  def can_leaderboard_shadowban_users? = admin_level.in?(ADMIN_LEVELS)
+  def can_view_query_stats? = admin_level_viewer? || admin_level.in?(ADMIN_LEVELS)
+  def admin_level_rank = ADMIN_LEVEL_RANK[admin_level.to_s] || 0
+
+  def can_impersonate?(target_user)
+    admin_level.in?(ADMIN_LEVELS) && can_act_on?(target_user)
+  end
+
+  # True if `self` is allowed to set `target_user`'s admin_level to `new_level`.
+  # Rules: only superadmin+ can change admin_level; no self-change; actor must
+  # strictly outrank target's current level and be at/above the rank being
+  # granted; granting `ultraadmin` requires `ultraadmin`.
+  def can_change_admin_level_of?(target_user, new_level)
+    return false unless ADMIN_LEVEL_RANK.key?(new_level.to_s)
+    return false unless admin_level_superadmin? || admin_level_ultraadmin?
+    return false unless can_act_on?(target_user)
+    return false unless admin_level_rank >= (ADMIN_LEVEL_RANK[new_level.to_s] || 0)
+    return false if new_level.to_s == "ultraadmin" && !admin_level_ultraadmin?
+
+    true
+  end
+
+  # True if `self` is allowed to set `target_user`'s trust_level to `new_level`.
+  # Rules: only admin+ can change trust; no self-change; actor must strictly
+  # outrank target; setting `red` requires `can_convict_users?`.
+  def can_change_trust_of?(target_user, new_level)
+    return false unless self.class.trust_levels.key?(new_level.to_s)
+    return false unless admin_level.in?(ADMIN_LEVELS)
+    return false unless can_act_on?(target_user)
+    return false if new_level.to_s == "red" && !can_convict_users?
+
+    true
+  end
+
+  # Change a user's admin_level. Returns false on auth failure or invalid level.
+  def set_admin_level(level, changed_by_user:) = change_level!(:admin_level, level, changed_by_user: changed_by_user)
+
+  # Change a user's trust_level. Returns false on auth failure or invalid level.
+  # ex: .set_trust(:green, changed_by_user: admin) or set_trust(:red, changed_by_user: admin)
+  def set_trust(level, changed_by_user:, reason: nil, notes: nil)
+    change_level!(:trust_level, level, changed_by_user: changed_by_user) do |previous_level, new_level|
+      trust_level_audit_logs.create!(
+        changed_by: changed_by_user,
+        previous_trust_level: previous_level,
+        new_trust_level: new_level,
+        reason: reason,
+        notes: notes
+      )
+    end
+  end
+
+  def set_leaderboard_shadowban(banned:, changed_by_user:, reason: nil, expires_at: nil)
+    return false unless changed_by_user.is_a?(User)
+    return false unless changed_by_user.can_leaderboard_shadowban_users?
+    return false unless changed_by_user.can_act_on?(self)
+
+    if banned
+      expires_at, expiry_valid = coerce_shadowban_expiration(expires_at)
+      unless expiry_valid
+        errors.add(:leaderboard_shadowban_expires_at, "is invalid")
+        return false
+      end
+    end
+
+    saved = update(
+      leaderboard_shadowbanned: banned,
+      leaderboard_shadowban_reason: banned ? reason.to_s.strip : nil,
+      leaderboard_shadowbanned_by: banned ? changed_by_user : nil,
+      leaderboard_shadowban_expires_at: banned ? expires_at : nil
+    )
+    schedule_leaderboard_shadowban_expiration if saved && banned && leaderboard_shadowban_expires_at.present?
+    saved
+  rescue ActiveRecord::ActiveRecordError => e
+    Rails.logger.error("set_leaderboard_shadowban failed for user #{id}: #{e.class}: #{e.message}")
+    false
   end
 
   def poisoned? = active_poison.present?
@@ -287,42 +302,6 @@ class User < ApplicationRecord
     true
   end
 
-  private def refresh_heartbeat_derived_data!
-    @heartbeat_cache_version = nil
-    schedule_dashboard_rollup_refresh
-    discard_stale_leaderboard_entries!
-    clear_leaderboard_page_cache
-  end
-
-  private def discard_stale_leaderboard_entries!
-    Leaderboard::REBUILDABLE_PERIODS.each do |period|
-      date = LeaderboardDateRange.normalize_date(Date.current, period)
-      board = Leaderboard.find_by(start_date: date, period_type: period, timezone_utc_offset: nil, deleted_at: nil)
-      LeaderboardEntry.where(user_id: id, leaderboard_id: board.id).delete_all if board
-
-      LeaderboardUpdateJob.perform_later(period, date, force_update: true)
-    end
-  end
-
-  def schedule_leaderboard_shadowban_expiration
-    LeaderboardShadowbanExpirationJob.set(wait_until: leaderboard_shadowban_expires_at).perform_later(id)
-  end
-
-  has_many :trust_level_audit_logs, dependent: :destroy
-  has_many :trust_level_changes_made, class_name: "TrustLevelAuditLog", foreign_key: "changed_by_id", dependent: :destroy
-  has_many :deletion_requests, dependent: :restrict_with_error
-  has_many :deletion_approvals, class_name: "DeletionRequest", foreign_key: "admin_approved_by_id"
-
-  has_many :access_grants,
-           class_name: "Doorkeeper::AccessGrant",
-           foreign_key: :resource_owner_id,
-           dependent: :delete_all
-
-  has_many :access_tokens,
-           class_name: "Doorkeeper::AccessToken",
-           foreign_key: :resource_owner_id,
-           dependent: :delete_all
-
   def streak_days = @streak_days ||= heartbeats.daily_streaks_for_users([ id ]).values.first
   def active_deletion_request = deletion_requests.active.order(created_at: :desc).first
   def pending_deletion? = active_deletion_request.present?
@@ -338,18 +317,7 @@ class User < ApplicationRecord
     last_audit.created_at <= 365.days.ago
   end
 
-  def can_delete_emails? = email_addresses.size > 1
   def can_delete_email_address?(email) = email.can_unlink? && can_delete_emails?
-
-  enum :hackatime_extension_text_type, {
-    simple_text: 0,
-    clock_emoji: 1,
-    compliment_text: 2,
-    custom_text: 3
-  }
-
-  after_update_commit :invalidate_activity_graph_cache, if: :saved_change_to_timezone?
-  after_update_commit :schedule_dashboard_rollup_refresh, if: :saved_change_to_timezone?
 
   def flipper_id = "User;#{id}"
   def active_heartbeat_import_run? = heartbeat_import_runs.active_imports.exists?
@@ -392,12 +360,6 @@ class User < ApplicationRecord
     as_tz ? (self.timezone = as_tz.tzinfo.identifier) : report_message("Invalid timezone #{timezone} for user #{id}")
   end
 
-  private def normalize_timezone
-    return if TZInfo::Timezone.all_identifiers.include?(timezone)
-
-    self.timezone = ActiveSupport::TimeZone::MAPPING.fetch(timezone, timezone)
-  end
-
   def avatar_url
     return self.slack_avatar_url if self.slack_avatar_url.present?
     return self.github_avatar_url if self.github_avatar_url.present?
@@ -434,9 +396,6 @@ class User < ApplicationRecord
     api_key
   end
 
-  HOME_FOLDER_PROJECT_WARNING_FLAG = :home_folder_project_warning
-  HOME_FOLDER_PROJECT_WARNING_AFTER = 10.minutes
-
   # Claiming the row and enqueueing the mail commit together, so concurrent
   # heartbeat batches cannot send it twice.
   def warn_about_home_folder_project!(project:, folder:)
@@ -455,15 +414,18 @@ class User < ApplicationRecord
     end
   end
 
-  private
+  protected
 
-  # Shared precondition for can_change_admin_level_of? / can_change_trust_of?
+  # True when `self` is an admin of any rank who strictly outranks
+  # `target_user`. Every check that acts on another user starts here.
   def can_act_on?(target_user)
     return false unless target_user.is_a?(User)
     return false if target_user == self
 
-    admin_level_rank > (ADMIN_LEVEL_RANK[target_user.admin_level.to_s] || 0)
+    admin_level_rank > target_user.admin_level_rank
   end
+
+  private
 
   # Shared change body for set_admin_level / set_trust. Yields (previous, new)
   # when the value is actually changing, so callers can write audit logs.
@@ -484,6 +446,44 @@ class User < ApplicationRecord
     true
   end
 
+  def can_delete_emails? = email_addresses.size > 1
+
+  def saved_change_to_leaderboard_shadowban_state?
+    saved_change_to_leaderboard_shadowbanned? ||
+      saved_change_to_leaderboard_shadowban_reason? ||
+      saved_change_to_leaderboard_shadowbanned_by_id? ||
+      saved_change_to_leaderboard_shadowban_expires_at?
+  end
+
+  def clear_leaderboard_page_cache
+    LeaderboardPageCache.clear!
+  end
+
+  def clear_sailors_log_leaderboards
+    SailorsLogLeaderboard.clear_cache!
+  end
+
+  def schedule_leaderboard_shadowban_expiration
+    LeaderboardShadowbanExpirationJob.set(wait_until: leaderboard_shadowban_expires_at).perform_later(id)
+  end
+
+  def refresh_heartbeat_derived_data!
+    @heartbeat_cache_version = nil
+    schedule_dashboard_rollup_refresh
+    discard_stale_leaderboard_entries!
+    clear_leaderboard_page_cache
+  end
+
+  def discard_stale_leaderboard_entries!
+    Leaderboard::REBUILDABLE_PERIODS.each do |period|
+      date = LeaderboardDateRange.normalize_date(Date.current, period)
+      board = Leaderboard.find_by(start_date: date, period_type: period, timezone_utc_offset: nil, deleted_at: nil)
+      LeaderboardEntry.where(user_id: id, leaderboard_id: board.id).delete_all if board
+
+      LeaderboardUpdateJob.perform_later(period, date, force_update: true)
+    end
+  end
+
   def invalidate_activity_graph_cache
     previous_timezone, current_timezone = previous_changes.fetch("timezone", [ nil, timezone ])
 
@@ -502,6 +502,12 @@ class User < ApplicationRecord
   end
 
   def schedule_onboarding_check_in_email = OnboardingCheckInEmailJob.set(wait: 1.week).perform_later(id)
+
+  def normalize_timezone
+    return if TZInfo::Timezone.all_identifiers.include?(timezone)
+
+    self.timezone = ActiveSupport::TimeZone::MAPPING.fetch(timezone, timezone)
+  end
 
   def normalize_username
     original = username

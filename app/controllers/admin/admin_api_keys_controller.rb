@@ -10,7 +10,7 @@ class Admin::AdminApiKeysController < Admin::BaseController
     keys = AdminApiKey.includes(:user).active.order(created_at: :desc)
     render inertia: "Admin/AdminApiKeys/Index", props: {
       api_keys: keys.map { |key| serialize_key(key, created_at: key.created_at.strftime("%b %d, %Y at %I:%M %p")) },
-      can_create_keys: current_user.admin_level.in?(%w[admin superadmin ultraadmin])
+      can_create_keys: current_user.admin_level.in?(User::ADMIN_LEVELS)
     }
   end
 

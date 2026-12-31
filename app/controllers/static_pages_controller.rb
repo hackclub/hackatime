@@ -91,11 +91,6 @@ class StaticPagesController < InertiaController
   def signed_out_props
     {
       page_title: @page_title,
-      flavor_text: @flavor_text.to_s,
-      sign_in_email: params[:sign_in_email].present?,
-      show_dev_tool: Rails.env.development?,
-      dev_magic_link: (Rails.env.development? ? session.delete(:dev_magic_link) : nil),
-      csrf_token: form_authenticity_token,
       home_stats: @home_stats || {},
       flash: inertia_flash_messages
     }
@@ -113,6 +108,6 @@ class StaticPagesController < InertiaController
   end
 
   def initial_dashboard_stats_prop
-    dashboard_stats_payload if dashboard_stats.rollup_eligible? && dashboard_stats.rollups_available? && dashboard_stats.rollup_total_row
+    dashboard_stats_payload if dashboard_stats.rollup_ready?
   end
 end

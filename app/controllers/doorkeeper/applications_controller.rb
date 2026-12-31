@@ -94,7 +94,7 @@ module Doorkeeper
 
     private
 
-    FORM_LABELS = {
+    FORM_PAGES = {
       new: { component: "OAuthApplications/New", title_key: "doorkeeper.applications.new.title",
              subheading: "Create a new OAuth application to integrate with Hackatime.",
              form_mode: "new", form_method: "post" },
@@ -104,7 +104,7 @@ module Doorkeeper
     }.freeze
 
     def render_application_form_error(action)
-      meta = FORM_LABELS[action]
+      meta = FORM_PAGES[action]
       respond_to do |format|
         format.html do
           render inertia: meta[:component], props: form_props(action: action), status: :unprocessable_entity
@@ -198,7 +198,7 @@ module Doorkeeper
     end
 
     def form_props(action:)
-      meta = FORM_LABELS[action]
+      meta = FORM_PAGES[action]
       heading = I18n.t(meta[:title_key])
       subheading = meta[:subheading] || format(meta[:subheading_template], name: @application.name)
       {

@@ -11,6 +11,10 @@ module Api
           :ja4_id
         ].freeze
 
+        # Some clients sent times in milliseconds, so a time above this is read as milliseconds.
+        MILLISECOND_TIMESTAMP_CUTOFF = 1_000_000_000_000
+        TIME_IN_SECONDS_SQL = "CASE WHEN time > #{MILLISECOND_TIMESTAMP_CUTOFF} THEN time / 1000 ELSE time END"
+
         HEARTBEAT_FIELD_COLUMNS = {
           "projects" => "project",
           "languages" => "language",
@@ -88,10 +92,10 @@ module Api
           user = find_user_by_id(allow_hca_id: true)
           return unless user
 
-          valid = user.heartbeats.with_excluded.where("CASE WHEN time > 1000000000000 THEN time / 1000 ELSE time END BETWEEN ? AND ?", Time.utc(2000, 1, 1).to_i, Time.utc(2100, 1, 1).to_i)
+          valid = user.heartbeats.with_excluded.where("#{TIME_IN_SECONDS_SQL} BETWEEN ? AND ?", Time.utc(2000, 1, 1).to_i, Time.utc(2100, 1, 1).to_i)
 
           lht = valid.maximum(:time)
-          lht /= 1000 if lht && lht > 1000000000000
+          lht /= 1000 if lht && lht > MILLISECOND_TIMESTAMP_CUTOFF
 
           render json: {
             user: {
@@ -118,7 +122,7 @@ module Api
                 total_coding_time: valid.duration_seconds || 0,
                 languages_used: valid.distinct.pluck(:language).compact.count,
                 projects_worked_on: valid.distinct.pluck(:project).compact.count,
-                days_active: valid.distinct.count("DATE(to_timestamp(CASE WHEN time > 1000000000000 THEN time / 1000 ELSE time END))")
+                days_active: valid.distinct.count("DATE(to_timestamp(#{TIME_IN_SECONDS_SQL}))")
               }
             }
           }
@@ -240,12 +244,12 @@ module Api
           notes = params[:notes]
 
           return render_error("you cant punish a mortal and not justify your actions") if reason.blank?
-          return render_error("read the docs you idiot") unless User.trust_levels.key?(trust_level)
-          return render_error("no perms lmaooo", status: :forbidden) unless current_user.can_change_trust_of?(user, trust_level)
+          return render_error("invalid trust_level") unless User.trust_levels.key?(trust_level)
+          return render_error("not allowed to set this trust level", status: :forbidden) unless current_user.can_change_trust_of?(user, trust_level)
 
           success = user.set_trust(trust_level, changed_by_user: current_user, reason: reason, notes: notes)
 
-          return render_error("no perms lmaooo") unless success
+          return render_error("could not update trust level") unless success
 
           render json: {
             success: true,
@@ -322,9 +326,9 @@ module Api
           total_count = query.count
           source_types = Heartbeat.source_types.invert
           ai_columns = ActiveModel::Type::Boolean.new.cast(params[:include_ai]) ? Heartbeat.ai_indexed_attributes.map(&:to_sym) : []
-          columns = [ *HEARTBEAT_RESPONSE_COLUMNS, *ai_columns, :hidden ]
-          rows = query.order(time: :asc, id: :asc).limit(limit).offset(offset).pluck(*HEARTBEAT_RESPONSE_COLUMNS, *ai_columns, Arel.sql(HeartbeatExclusion::HIDDEN_SQL))
-          heartbeats = rows.map { |row| columns.zip(row).to_h }
+          columns = [ *HEARTBEAT_RESPONSE_COLUMNS, *ai_columns ]
+          rows = query.order(time: :asc, id: :asc).limit(limit).offset(offset).pluck(*columns, Arel.sql(HeartbeatExclusion::HIDDEN_SQL))
+          heartbeats = rows.map { |row| [ *columns, :hidden ].zip(row).to_h }
           ja4s_by_id = Ja4.where(id: heartbeats.filter_map { |heartbeat| heartbeat[:ja4_id] }.uniq).index_by(&:id)
           heartbeats.each do |heartbeat|
             heartbeat[:source_type] = source_types[heartbeat[:source_type]] || heartbeat[:source_type]
@@ -355,7 +359,7 @@ module Api
           quoted_column = Heartbeat.connection.quote_column_name(column_name)
           values = query.where.not(column_name => nil).distinct
                         .order(Arel.sql("#{quoted_column} ASC"))
-                        .limit(limit).pluck(column_name).reject(&:empty?)
+                        .limit(limit).pluck(column_name).map(&:to_s).reject(&:empty?)
 
           render json: { user_id: user.id, field: field, values: values, count: values.count }
         end
@@ -363,7 +367,7 @@ module Api
         private
 
         def can_write!
-          render_forbidden("no perms lmaooo") unless current_user.admin_level.in?(AuthHelpers::ADMIN_LEVELS)
+          render_forbidden("admin level required") unless current_user.admin_level.in?(AuthHelpers::ADMIN_LEVELS)
         end
 
         def find_user_by_id(allow_hca_id: false)
@@ -373,7 +377,7 @@ module Api
           hca_id = scalar_param(:hca_id) if allow_hca_id
           return User.find_by!(hca_id: hca_id) if hca_id
 
-          render_error("who?")
+          render_error("user id required")
         rescue ActiveRecord::RecordNotFound
           render_not_found_json("user not found")
         end

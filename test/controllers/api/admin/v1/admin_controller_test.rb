@@ -247,6 +247,18 @@ class Api::Admin::V1::AdminControllerTest < ActionDispatch::IntegrationTest
     assert_equal "ident!batch", response.parsed_body.fetch("users").first.fetch("hca_id")
   end
 
+  test "heartbeat values for ips returns plain IP strings" do
+    admin = create(:user, :superadmin)
+    key = create(:admin_api_key, user: admin, name: "test")
+    user = create(:user, username: "admin_heartbeat_ips")
+    create(:heartbeat, user:, time: Time.current.to_i, source_type: :direct_entry, ip_address: "203.0.113.5")
+
+    get "/api/admin/v1/user/heartbeat_values", params: { user_id: user.id, field: "ips" }, headers: auth_headers(key)
+
+    assert_response :success
+    assert_equal [ "203.0.113.5" ], response.parsed_body.fetch("values")
+  end
+
   def auth_headers(key)
     { "Authorization" => ActionController::HttpAuthentication::Token.encode_credentials(key.token) }
   end

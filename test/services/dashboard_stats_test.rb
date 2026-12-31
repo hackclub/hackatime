@@ -23,11 +23,11 @@ class DashboardStatsTest < ActiveSupport::TestCase
 
       create_heartbeat(user, project: "alpha", language: "ruby", editor: "vscode", operating_system: "macos", category: "coding")
 
-      first = stats.live_raw_filter_options
+      first = stats.send(:live_raw_filter_options)
 
       create_heartbeat(user, project: "beta", language: "javascript", editor: "zed", operating_system: "linux", category: "browsing")
 
-      second = stats.live_raw_filter_options
+      second = stats.send(:live_raw_filter_options)
 
       assert_equal [ "alpha" ], first.fetch(:project)
       assert_equal [ "alpha" ], second.fetch(:project)
@@ -37,7 +37,6 @@ class DashboardStatsTest < ActiveSupport::TestCase
 
   test "project grouped durations preserve nil project values" do
     user = create(:user)
-    stats = build_stats(user)
 
     create(:heartbeat,
       user: user, time: Time.current.to_f - 60, project: nil,
@@ -54,7 +53,7 @@ class DashboardStatsTest < ActiveSupport::TestCase
 
     scope = user.heartbeats
 
-    assert_equal scope.group(:project).duration_seconds, stats.project_grouped_durations(scope)
+    assert_equal scope.group(:project).duration_seconds, DashboardData::Snapshots.project_grouped_durations(scope)
   end
 
   test "all-time dashboard data can be served from rollups" do
@@ -73,10 +72,9 @@ class DashboardStatsTest < ActiveSupport::TestCase
       DashboardRollupRefreshService.new(user: user).call
 
       stats = build_stats(user)
-      def stats.grouped_durations_snapshot(_scope) = raise("expected rollup-backed dashboard path")
       def stats.live_raw_filter_options = raise("expected rollup-backed filter options path")
 
-      result = stats.filterable_dashboard_data
+      result = without_live_aggregate_snapshot { stats.filterable_dashboard_data }
 
       assert_equal user.heartbeats.duration_seconds, result[:total_time]
       assert_equal user.heartbeats.count, result[:total_heartbeats]
@@ -124,12 +122,12 @@ class DashboardStatsTest < ActiveSupport::TestCase
           result[:coding_time_average]
         )
 
-        this_month = build_stats(user, params: { interval: "this_month" }).coding_time_average(14.hours, "this_month")
+        this_month = build_stats(user, params: { interval: "this_month" }).send(:coding_time_average, 14.hours, "this_month")
         assert_equal 14, this_month[:day_count]
         assert_equal 1.hour, this_month[:average_seconds]
         assert_equal "This Month", this_month[:period_label]
 
-        high_seas = build_stats(user).coding_time_average(94.hours, "high_seas")
+        high_seas = build_stats(user).send(:coding_time_average, 94.hours, "high_seas")
         assert_equal 94, high_seas[:day_count]
         assert_equal 1.hour, high_seas[:average_seconds]
         assert_equal "High Seas", high_seas[:period_label]
@@ -195,7 +193,7 @@ class DashboardStatsTest < ActiveSupport::TestCase
         interval: "today", project: "alpha,gamma", language: "XML,JSON",
         editor: "VSCode", operating_system: "macOS", category: "coding"
       })
-      result = stats.build_filterable_dashboard_data("today")
+      result = stats.filterable_dashboard_data
 
       assert_equal 240, result[:total_time]
       assert_equal 4, result[:total_heartbeats]
@@ -218,12 +216,12 @@ class DashboardStatsTest < ActiveSupport::TestCase
     create_heartbeat_at(create(:user), "2026-04-14 09:01:45 UTC", **attributes)
     create_heartbeat_at(user, "2026-04-14 09:02:00 UTC", **attributes)
 
-    result = build_stats(user, params: { language: "XML" }).build_filterable_dashboard_data(nil)
+    result = build_stats(user, params: { language: "XML" }).filterable_dashboard_data
     assert_equal 120, result[:total_time]
     assert_equal 2, result[:total_heartbeats]
     assert_equal({ "alpha" => 120 }, result[:project_durations])
 
-    empty = build_stats(user, params: { language: "Ruby" }).build_filterable_dashboard_data(nil)
+    empty = build_stats(user, params: { language: "Ruby" }).filterable_dashboard_data
     assert_equal 0, empty[:total_time]
     assert_equal 0, empty[:total_heartbeats]
     assert_empty empty[:project_durations]
@@ -326,12 +324,11 @@ class DashboardStatsTest < ActiveSupport::TestCase
       end
 
       stats = build_stats(user)
-      def stats.grouped_durations_snapshot(_scope) = raise("expected rollup-backed dashboard path")
 
       result = nil
       assert_enqueued_with(job: DashboardRollupRefreshJob, args: [ user.id ])
       assert_no_enqueued_jobs(only: DashboardRollupRefreshJob) do
-        result = stats.filterable_dashboard_data
+        result = without_live_aggregate_snapshot { stats.filterable_dashboard_data }
       end
 
       assert_equal total_row.total_seconds, result[:total_time]
@@ -363,11 +360,10 @@ class DashboardStatsTest < ActiveSupport::TestCase
       Rails.cache.delete(DashboardRollupRefreshJob.enqueue_cache_key(user.id))
 
       stats = build_stats(user)
-      def stats.grouped_durations_snapshot(_scope) = raise("expected rollup-backed dashboard path")
 
       result = nil
       assert_enqueued_with(job: DashboardRollupRefreshJob, args: [ user.id ]) do
-        result = stats.filterable_dashboard_data
+        result = without_live_aggregate_snapshot { stats.filterable_dashboard_data }
       end
 
       assert_equal total_row.total_seconds, result[:total_time]
@@ -423,7 +419,6 @@ class DashboardStatsTest < ActiveSupport::TestCase
         today_row.update!(payload: today_row.payload.merge("today_date" => "2026-04-13"))
 
         stats = build_stats(user)
-        def stats.grouped_durations_snapshot(_scope) = raise("expected rollup-backed dashboard path")
         def stats.live_today_stats_data = { source: :live_today }
         def stats.live_activity_graph_data = raise("expected rollup-backed activity graph path")
 
@@ -432,7 +427,7 @@ class DashboardStatsTest < ActiveSupport::TestCase
 
         aggregate = today_stats = activity_graph = nil
         assert_enqueued_with(job: DashboardRollupRefreshJob, args: [ user.id ]) do
-          aggregate = stats.filterable_dashboard_data
+          aggregate = without_live_aggregate_snapshot { stats.filterable_dashboard_data }
           today_stats = stats.today_stats_data
           activity_graph = stats.activity_graph_data
         end
@@ -461,7 +456,6 @@ class DashboardStatsTest < ActiveSupport::TestCase
         activity_row.update!(payload: activity_row.payload.merge("end_date" => "2026-04-13"))
 
         stats = build_stats(user)
-        def stats.grouped_durations_snapshot(_scope) = raise("expected rollup-backed dashboard path")
         def stats.live_today_stats_data = raise("expected rollup-backed today stats path")
         def stats.live_activity_graph_data = { source: :live_activity }
 
@@ -470,7 +464,7 @@ class DashboardStatsTest < ActiveSupport::TestCase
 
         aggregate = today_stats = activity_graph = nil
         assert_enqueued_with(job: DashboardRollupRefreshJob, args: [ user.id ]) do
-          aggregate = stats.filterable_dashboard_data
+          aggregate = without_live_aggregate_snapshot { stats.filterable_dashboard_data }
           today_stats = stats.today_stats_data
           activity_graph = stats.activity_graph_data
         end
@@ -637,14 +631,13 @@ class DashboardStatsTest < ActiveSupport::TestCase
         ).delete_all
 
         stats = build_stats(user)
-        def stats.grouped_durations_snapshot(_scope) = raise("expected rollup-backed dashboard path")
 
         clear_enqueued_jobs
         Rails.cache.delete(DashboardRollupRefreshJob.enqueue_cache_key(user.id))
 
         aggregate = today_stats = activity_graph = nil
         assert_enqueued_with(job: DashboardRollupRefreshJob, args: [ user.id ]) do
-          aggregate = stats.filterable_dashboard_data
+          aggregate = without_live_aggregate_snapshot { stats.filterable_dashboard_data }
           today_stats = stats.today_stats_data
           activity_graph = stats.activity_graph_data
         end
@@ -662,6 +655,17 @@ class DashboardStatsTest < ActiveSupport::TestCase
 
   def build_stats(user, params: {})
     DashboardStats.new(user: user, params: ActionController::Parameters.new(params))
+  end
+
+  # The live dashboard path builds its aggregates here, so raising proves a
+  # rollup answered instead.
+  def without_live_aggregate_snapshot
+    snapshots = DashboardData::Snapshots
+    original = snapshots.method(:aggregate_query_snapshot)
+    snapshots.define_singleton_method(:aggregate_query_snapshot) { |**| raise("expected rollup-backed dashboard path") }
+    yield
+  ensure
+    snapshots.define_singleton_method(:aggregate_query_snapshot, original)
   end
 
   def with_memory_cache_store

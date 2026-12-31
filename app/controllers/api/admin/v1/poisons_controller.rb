@@ -50,7 +50,7 @@ module Api
         private
 
         def require_poison_permission
-          render_unauthorized("lmao no perms") unless current_user&.admin_level.in?(%w[admin superadmin ultraadmin])
+          render_unauthorized("lmao no perms") unless current_user&.admin_level.in?(User::ADMIN_LEVELS)
         end
 
         def set_user

@@ -261,6 +261,16 @@ class SessionsControllerTest < ActionDispatch::IntegrationTest
     assert_equal unknown_response, [ response.location, flash[:notice] ]
   end
 
+  test "email auth without an email asks for one and sends nothing" do
+    assert_no_difference [ "SignInToken.count", -> { GoodJob::Job.where(job_class: "HandleEmailSigninJob").count } ] do
+      post email_auth_path, params: { redirect_to: "signin" }
+    end
+
+    assert_redirected_to signin_path(sign_in_email: true)
+    assert_equal "Please enter an email address.", flash[:alert]
+    assert_nil flash[:notice]
+  end
+
   test "email auth does not send a sign-in link for a deleted account" do
     email = "deleted-#{SecureRandom.hex(4)}@example.com"
     AnonymizeUserService.call(create(:user, :with_email, email: email))
@@ -686,6 +696,21 @@ class SessionsControllerTest < ActionDispatch::IntegrationTest
     verification_request.reload
     assert_not_equal old_token, verification_request.token
     assert_not verification_request.expired?, "resending should extend the expiry"
+  end
+
+  test "add_email and unlink_email without an email ask for one" do
+    user = create(:user, :with_email)
+    sign_in_as(user)
+
+    assert_no_difference [ "user.email_verification_requests.count", "user.email_addresses.count" ] do
+      post add_email_auth_path
+      assert_redirected_to my_settings_path
+      assert_equal "Please enter an email address.", flash[:alert]
+
+      delete unlink_email_auth_path
+      assert_redirected_to my_settings_path
+      assert_equal "Please enter an email address.", flash[:alert]
+    end
   end
 
   test "unlink_email removes secondary signing-in email" do

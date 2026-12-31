@@ -15,6 +15,25 @@ class HeartbeatIngest
   ACODE_VERSION = /\d+(?:\.\d+)+(?:[-+][\w.-]+)?/
   ACODE_PLUGIN = /\A(?:\(Android\) )?Acode\/#{ACODE_VERSION} acode-wakatime\/#{ACODE_VERSION}\z/i
 
+  # fields_hash is the dedup key, and the attributes that feed it have changed
+  # over time. Before inserting, both modes also look up the hash an older rule
+  # stored, so a resent heartbeat cannot be saved twice. These aliases must stay
+  # byte for byte the same as the hashes those rules produced.
+  #
+  # acode (direct): Acode heartbeats were hashed with the webview user agent
+  #   Acode sends, before acode_heartbeat swapped in the plugin.
+  # raw_category: rows stored before categories were normalized hashed the
+  #   category as the client sent it. Normalizing them rehashed the rows whose
+  #   hash matched their stored fields and kept the rest, so a resend of those
+  #   only matches with the raw category.
+  # client_language: rows stored before LanguageUtils::AUTHORITATIVE_LANGUAGES
+  #   grew kept the language the client sent.
+  # legacy (import): imports hashed before import normalization matched direct
+  #   ingest, so canonical category, project or user agent values can differ.
+  # legacy_normalized_category (import): the legacy hash with the normalized
+  #   category, because normalizing stored categories rehashed those rows too.
+  # unresolved_ids (import): older imports stored raw WakaTime ids for user
+  #   agents past the first page and for every machine.
   Result = Data.define(:total_count, :persisted_count, :duplicate_count, :failed_count, :errors, :items)
   Item = Data.define(:heartbeat, :status, :error)
 
@@ -49,25 +68,7 @@ class HeartbeatIngest
     placeholder_state = { contexts: {}, last_project: nil }
 
     @heartbeats.each_with_index do |heartbeat, index|
-      model_attributes = validated_model_attributes(normalize_direct_heartbeat(heartbeat, placeholder_state:))
-      if (acode = acode_heartbeat(heartbeat, category: model_attributes["category"]))
-        legacy_fields_hash = Heartbeat.generate_fields_hash(model_attributes)
-        model_attributes = validated_model_attributes(normalize_direct_heartbeat(acode, placeholder_state:))
-      end
-      attrs = model_attributes.symbolize_keys
-      update_placeholder_state!(attrs, placeholder_state)
-      entries << {
-        index:,
-        heartbeat:,
-        attrs:,
-        model_attributes:,
-        legacy_fields_hashes: [
-          legacy_fields_hash,
-          raw_category_fields_hash(model_attributes, heartbeat.to_h.with_indifferent_access),
-          client_language_fields_hash(model_attributes, heartbeat.to_h.with_indifferent_access)
-        ].compact,
-        fields_hash: Heartbeat.generate_fields_hash(model_attributes)
-      }
+      entries << direct_entry(heartbeat, index:, placeholder_state:)
     rescue => e
       errors << { heartbeat: heartbeat, error: e.message, type: e.class.name }
       items[index] = Item.new(heartbeat: nil, status: :failed, error: e)
@@ -108,6 +109,30 @@ class HeartbeatIngest
       errors:,
       items:
     )
+  end
+
+  def direct_entry(heartbeat, index:, placeholder_state:)
+    model_attributes = validated_model_attributes(normalize_direct_heartbeat(heartbeat, placeholder_state:))
+    if (acode = acode_heartbeat(heartbeat, category: model_attributes["category"]))
+      acode_fields_hash = Heartbeat.generate_fields_hash(model_attributes)
+      model_attributes = validated_model_attributes(normalize_direct_heartbeat(acode, placeholder_state:))
+    end
+    attrs = model_attributes.symbolize_keys
+    update_placeholder_state!(attrs, placeholder_state)
+    raw = heartbeat.to_h.with_indifferent_access
+    fields_hash_aliases = {
+      acode: acode_fields_hash,
+      raw_category: raw_category_fields_hash(model_attributes, raw),
+      client_language: client_language_fields_hash(model_attributes, raw)
+    }
+    {
+      index:,
+      heartbeat:,
+      attrs:,
+      model_attributes:,
+      legacy_fields_hashes: fields_hash_aliases.values.compact,
+      fields_hash: Heartbeat.generate_fields_hash(model_attributes)
+    }
   end
 
   def normalize_direct_heartbeat(heartbeat, placeholder_state:)
@@ -186,6 +211,8 @@ class HeartbeatIngest
       end
     end
 
+    # Raise before scheduling rollups if any heartbeat still has no stored row,
+    # so the caller marks the batch failed instead of accepted.
     hashes.each { |fields_hash| persisted_by_hash.fetch(fields_hash) }
     if inserted_by_hash.any? && @schedule_rollup_refresh
       self.class.schedule_rollup_refresh(user: @user)
@@ -253,19 +280,18 @@ class HeartbeatIngest
       .except("id", "fields_hash", "created_at", "updated_at")
       .symbolize_keys
     normalized[:fields_hash] = import_fields_hash(model_attributes, source: hb)
-    normalized[:compatible_fields_hashes] = [
-      raw_category_fields_hash(model_attributes, hb, source: hb),
-      client_language_fields_hash(model_attributes, hb, source: hb),
-      legacy_import_fields_hash(hb, user_agent_info:, resolved_user_agent:, normalized_time: normalized[:time]),
-      legacy_import_fields_hash(hb, user_agent_info:, resolved_user_agent:, normalized_time: normalized[:time], category: normalized[:category]),
-      *unresolved_import_fields_hashes(hb, user_agent_info:, machine_name:, placeholders:, normalized_time: normalized[:time])
-    ].uniq - [ normalized[:fields_hash] ]
+    fields_hash_aliases = {
+      raw_category: raw_category_fields_hash(model_attributes, hb, source: hb),
+      client_language: client_language_fields_hash(model_attributes, hb, source: hb),
+      legacy: legacy_import_fields_hash(hb, user_agent_info:, resolved_user_agent:, normalized_time: normalized[:time]),
+      legacy_normalized_category: legacy_import_fields_hash(hb, user_agent_info:, resolved_user_agent:, normalized_time: normalized[:time], category: normalized[:category]),
+      unresolved_ids: unresolved_import_fields_hashes(hb, user_agent_info:, machine_name:, placeholders:, normalized_time: normalized[:time])
+    }
+    normalized[:compatible_fields_hashes] = fields_hash_aliases.values.flatten.uniq - [ normalized[:fields_hash] ]
     update_placeholder_state!(normalized, placeholder_state)
     normalized
   end
 
-  # Older imports stored raw WakaTime ids for user agents past the first page
-  # and for every machine, so match those hashes too when re-importing.
   def unresolved_import_fields_hashes(hb, user_agent_info:, machine_name:, placeholders:, normalized_time:)
     return [] if user_agent_info.blank? && machine_name.blank?
 
@@ -337,11 +363,6 @@ class HeartbeatIngest
     ActiveRecord::Base.logger.silence { Heartbeat.insert_all(insert_records, unique_by: :fields_hash).length }
   end
 
-  # Import normalization is part of the persisted dedup contract. Keep the
-  # pre-parity hash as a lookup alias so re-importing an old dump cannot mint a
-  # second row merely because canonical category, project or UA values changed.
-  # Normalizing stored categories rehashed such rows with the normalized
-  # category, so callers also look the alias up with that category.
   def legacy_import_fields_hash(hb, user_agent_info:, resolved_user_agent:, normalized_time:, category: hb[:category] || "coding")
     legacy_user_agent = legacy_parse_user_agent(resolved_user_agent)
     Heartbeat.generate_fields_hash(
@@ -368,13 +389,6 @@ class HeartbeatIngest
     )
   end
 
-  # Resolved placeholders are useful metadata, but database-backed resolution
-  # can change between identical imports. Keep the raw sentinel in the persisted
-  # identity so fields_hash remains a pure function of the dump row.
-  # Rows stored before categories were normalized hashed the category as the
-  # client sent it. Normalizing them rehashed the rows whose hash matched their
-  # stored fields and kept the rest, so a resend of those only matches with
-  # the raw category.
   def raw_category_fields_hash(model_attributes, raw, source: nil)
     category = raw[:category]
     return if category.blank? || category == model_attributes["category"]
@@ -383,8 +397,6 @@ class HeartbeatIngest
     source ? import_fields_hash(attributes, source:) : Heartbeat.generate_fields_hash(attributes)
   end
 
-  # Rows stored before LanguageUtils::AUTHORITATIVE_LANGUAGES grew kept the
-  # language the client sent, so resubmissions must also match that hash.
   def client_language_fields_hash(model_attributes, raw, source: nil)
     language = raw[:language]
     return if language.blank? || language == LAST_LANGUAGE_SENTINEL || language == model_attributes["language"]
@@ -393,6 +405,9 @@ class HeartbeatIngest
     source ? import_fields_hash(attributes, source:) : Heartbeat.generate_fields_hash(attributes)
   end
 
+  # Resolved placeholders are useful metadata, but database-backed resolution
+  # can change between identical imports. Keep the raw sentinel in the persisted
+  # identity so fields_hash remains a pure function of the dump row.
   def import_fields_hash(model_attributes, source:)
     hash_attributes = model_attributes.dup
     hash_attributes["language"] = LAST_LANGUAGE_SENTINEL if source[:language] == LAST_LANGUAGE_SENTINEL

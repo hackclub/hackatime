@@ -104,6 +104,8 @@ class InertiaController < ApplicationController
     ]
   end
 
+  # [path helper, label, path prefix]. A link is also active on any page under
+  # its prefix, such as a single audit log.
   ADMIN_NAV_LINKS = [
     [ :admin_timeline_path, "Review Timeline" ],
     [ :admin_trust_level_audit_logs_path, "Trust Level Logs", "/admin/trust_level_audit_logs" ],
@@ -112,10 +114,9 @@ class InertiaController < ApplicationController
   ].freeze
 
   def inertia_admin_links
-    return [] unless current_user&.admin_level.in?(%w[admin superadmin ultraadmin])
+    return [] unless current_user&.admin_level.in?(User::ADMIN_LEVELS)
 
-    links = build_nav_from(ADMIN_NAV_LINKS)
-    links
+    build_nav_from(ADMIN_NAV_LINKS)
   end
 
   def inertia_viewer_links
@@ -157,8 +158,8 @@ class InertiaController < ApplicationController
     end
   end
 
-  def inertia_link(label, href, active: false, badge: nil, inertia: true, tool: nil)
-    { label: label, href: href, active: active, badge: badge, inertia: inertia, tool: tool }
+  def inertia_link(label, href, active: false, badge: nil, inertia: true)
+    { label: label, href: href, active: active, badge: badge, inertia: inertia }
   end
 
   def inertia_nav_current_user
@@ -178,6 +179,7 @@ class InertiaController < ApplicationController
   def inertia_footer_props
     h = ApplicationController.helpers
     hours = active_users_graph_data.map { |entry| { height: entry[:height], users: entry[:users] } }
+    # A cached read, not a job run: it recounts only when the hourly cache entry has expired.
     heartbeat_counts = Cache::HeartbeatCountsJob.perform_now
 
     props = {

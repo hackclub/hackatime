@@ -11,6 +11,8 @@ class SignInToken < ApplicationRecord
   before_validation :generate_token, on: :create
   before_validation :set_expiration, on: :create
 
+  scope :usable, -> { where(used_at: nil).where("expires_at > ?", Time.current) }
+
   def mark_used! = update!(used_at: Time.current)
 
   private

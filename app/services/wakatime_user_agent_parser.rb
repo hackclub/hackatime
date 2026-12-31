@@ -24,43 +24,38 @@ class WakatimeUserAgentParser
       devin kiro onivim positron qoder sqlops trae traecn vscodium windsurf
     ]
   }.freeze
-  USER_AGENT_PRODUCT_ALIASES = {
+  # Editors report these display names both as a product and as the host
+  # inside a Continue product.
+  EDITOR_DISPLAY_NAME_ALIASES = {
     "code - oss" => "code-oss",
+    "intellij idea" => "intellijidea",
+    "visual studio code - insiders" => "vscode",
+    "visual studio code" => "vscode",
+    "visualstudiocode" => "vscode",
+    "vs code" => "vscode"
+  }.freeze
+  USER_AGENT_PRODUCT_ALIASES = EDITOR_DISPLAY_NAME_ALIASES.merge(
     "codex desktop" => "codex-desktop",
     "cyteon" => "blender",
     "hackatime-zed-unknown" => "zed",
     "hubai nitro" => "hubai-nitro",
     "ik11235" => "fish",
-    "intellij idea" => "intellijidea",
     "kdevelop-wakatime-plugin1.0.0" => "kdevelop",
     "python + streamlit-wakatime" => "streamlit-wakatime",
     "python + streamlit" => "streamlit",
-    "visual studio code - insiders" => "vscode",
-    "visual studio code" => "vscode",
-    "visualstudiocode" => "vscode",
-    "vs code" => "vscode",
     "zedpreview" => "zed"
-  }.freeze
-  CONTINUE_HOST_PRODUCT_ALIASES = {
-    "visual studio code - insiders" => "vscode",
-    "visual studio code" => "vscode",
-    "visualstudiocode" => "vscode",
-    "vs code" => "vscode",
-    "vscodium" => "vscodium",
-    "intellij idea" => "intellijidea",
-    "code - oss" => "code-oss"
-  }.freeze
+  ).freeze
+  CONTINUE_HOST_PRODUCT_ALIASES = EDITOR_DISPLAY_NAME_ALIASES.merge("vscodium" => "vscodium").freeze
   AI_AGENT_PRODUCT_VARIANTS = {
     "claude" => %w[claude-code claudecode]
   }.freeze
+  # Applied after USER_AGENT_PRODUCT_ALIASES, so editor names need no entry here.
   AI_USER_AGENT_PRODUCT_ALIASES = {
     "factory droid" => "droid",
     "githubcopilot" => "github-copilot",
     "oh my pi" => "pi",
     "qwen code" => "qwen-code",
-    "roo code" => "roo-code",
-    "visual studio code - insiders" => "vscode",
-    "visual studio code" => "vscode"
+    "roo code" => "roo-code"
   }.freeze
   AI_AGENT_PRODUCTS = %w[
     amp antigravity antigravity-cli antigravity-desktop antigravity-ide claude claude-code claudecode
@@ -144,61 +139,78 @@ class WakatimeUserAgentParser
     end
   end
 
+  # The checks run in order and the first one that applies decides. Each
+  # example shows the chain after the platform and runtime.
   def self.model_first_product_chain?(products)
     meaningful_products = products.select { |token| meaningful_product?(token) }
+    first, second = meaningful_products
+    # `codex`: a lone product has no editor after it.
     return false if meaningful_products.length < 2
-    first_product_original = user_agent_product(meaningful_products.first)
+
+    first_product_original = user_agent_product(first)
     first_product = first_product_original.downcase
-    second_product = user_agent_product(meaningful_products.second).downcase
-    generic_host_after_model = plugin_product?(meaningful_products.second) &&
-      generic_host_plugin?(meaningful_products.second) && likely_ai_model_product?(meaningful_products.first)
+    # `kiro/1.107.1 vscode-wakatime/30.2.1` is an editor chain, but
+    # `gpt/5.4-medium macos-wakatime/5.28.3` is a model before a host app plugin.
+    generic_host_after_model = plugin_product?(second) && generic_host_plugin?(second) &&
+      likely_ai_model_product?(first)
     return false if editor_first_product_chain?(meaningful_products) && !generic_host_after_model
 
-    # Plugin products identify editors. They are never model tokens.
-    return false if plugin_product?(meaningful_products.first)
+    # `vscode-wakatime/unknown Codex/26.609.30741 macos-wakatime/5.28.4`:
+    # plugin products identify editors. They are never model tokens.
+    return false if plugin_product?(first)
 
-    # A duplicated user agent can contain the standalone client followed by
-    # the same version of its more specific agent product.
-    return false if matching_later_ai_agent_version?(meaningful_products.first, meaningful_products.drop(1))
-    return false if client_version_product?(meaningful_products.first)
+    # `claude/2.0.14 claude-code/2.0.14`: a duplicated user agent can contain
+    # the standalone client followed by the same version of its agent product.
+    return false if matching_later_ai_agent_version?(first, meaningful_products.drop(1))
+    # `codex/0.133.0 hackatime-fix/1.0`: the version is the client's own.
+    return false if client_version_product?(first)
 
-    # A normal editor chain commonly ends with its own plugin. This does not
-    # need an editor allowlist, so a newly supported editor cannot accidentally
-    # become a model merely because Hackatime has not heard of it yet.
-    matching_plugin_index = meaningful_products.index do |token|
-      plugin_product?(token) && plugin_matches_product?(token, first_product)
-    end
-    if matching_plugin_index
-      variants = AI_AGENT_PRODUCT_VARIANTS.fetch(first_product, [])
-      distinct_agent_index = meaningful_products.each_index.drop(1).find do |index|
-        token = meaningful_products[index]
-        variants.include?(user_agent_product(token).downcase)
-      end
-      return false unless distinct_agent_index && distinct_agent_index < matching_plugin_index
-    end
+    # `OpenCode/1.17.9 opencode-cli/1.17.9 opencode-wakatime/1.3.8`: a normal
+    # editor chain commonly ends with its own plugin. This does not need an
+    # editor allowlist, so a newly supported editor cannot accidentally become
+    # a model merely because Hackatime has not heard of it yet.
+    return false if first_product_has_own_plugin?(meaningful_products)
 
-    # Claude, Codex and Gemini are both model families and standalone clients.
-    # In an AI category, a lowercase token is a model unless its own matching
-    # plugin proves that it is the editor.
+    # `claude/3.7 vscode/1.90 vscode-wakatime/30.2.1`: Claude, Codex and Gemini
+    # are both model families and standalone clients. In an AI category, a
+    # lowercase token is a model unless its own matching plugin proves that it
+    # is the editor.
     return true if AI_MODEL_PRODUCTS_WITH_EDITOR_NAME_COLLISIONS.include?(first_product) &&
-      first_product_original == first_product && second_product.present?
+      first_product_original == first_product && user_agent_product(second).present?
 
-    # AI parsers prepend their own product even when a transcript has no model.
-    # Keep these out of ai_model while retaining them as a last-resort editor.
+    # `Amp/0.1.0 vscode/1.90 vscode-wakatime/30.2.1`: AI parsers prepend their
+    # own product even when a transcript has no model. Keep these out of
+    # ai_model while retaining them as a last-resort editor.
     return false if AI_AGENT_PRODUCTS.include?(first_product)
 
     # A two-product `editor vscode-wakatime` chain is also normal for VS Code
-    # forks (Cursor, Kiro, and future editors). A model-prefixed chain has an
-    # editor/parser token in addition to this fallback plugin.
-    if meaningful_products.length == 2 && plugin_product?(meaningful_products.second)
-      plugin_version = meaningful_products.second.to_s.split("/", 2).second
-      return true if !plugin_matches_product?(meaningful_products.second, first_product) &&
-        (plugin_version.to_s.casecmp?("unknown") || likely_ai_model_product?(meaningful_products.first))
+    # forks (Cursor, Kiro and future editors), as in
+    # `future-editor/1.0.0 vscode-wakatime/30.2.1`. Only an unknown plugin
+    # version or a model-like name, as in `gpt/5.5-high vscode-wakatime/unknown`,
+    # marks the first product as a model.
+    if meaningful_products.length == 2 && plugin_product?(second)
+      plugin_version = second.to_s.split("/", 2).second
+      return true if !plugin_matches_product?(second, first_product) &&
+        (plugin_version.to_s.casecmp?("unknown") || likely_ai_model_product?(first))
 
       return false
     end
 
+    # `opus/4-8 claude-code/2.1.202`: anything else leads with a model.
     true
+  end
+
+  # `claude/3.5 ClaudeCode/2.1.202 claude-code-wakatime/3.1.6` does not count:
+  # the plugin belongs to the agent product between them, so Claude is a model.
+  def self.first_product_has_own_plugin?(products)
+    first_product = user_agent_product(products.first).downcase
+    plugin_index = products.index do |token|
+      plugin_product?(token) && plugin_matches_product?(token, first_product)
+    end
+    return false unless plugin_index
+
+    variants = AI_AGENT_PRODUCT_VARIANTS.fetch(first_product, [])
+    products[1...plugin_index].none? { |token| variants.include?(user_agent_product(token).downcase) }
   end
 
   def self.user_agent_product(token) = token.to_s.split("/", 2).first
@@ -329,12 +341,10 @@ class WakatimeUserAgentParser
     end
 
     products.each_with_index do |token, index|
-      product = user_agent_product(token)
-      next if product.blank? || product.start_with?("(")
+      next unless meaningful_product?(token)
 
+      product = user_agent_product(token)
       product_downcase = product.downcase
-      next if product_downcase == "wakatime" || USER_AGENT_MIDDLEWARES.include?(product_downcase) ||
-        USER_AGENT_CONNECTORS.include?(product_downcase) || runtime_product?(token)
       next if decorator_product?(product_downcase) && later_editor_evidence?(products.drop(index + 1))
 
       if plugin_product?(product)
@@ -465,38 +475,8 @@ class WakatimeUserAgentParser
     legacy_wakatime_editor = parse_legacy_wakatime_editor_user_agent(user_agent)
     return legacy_wakatime_editor if legacy_wakatime_editor
 
-    browser = if user_agent.match?(/\b(?:edg|edga|edge)\//i)
-      "edge"
-    elsif user_agent.match?(/\b(?:opr|opera)\//i)
-      "opera"
-    elsif user_agent.match?(/\bfirefox\//i)
-      "firefox"
-    elsif user_agent.match?(/\b(?:chrome|chromium)\//i)
-      "chrome"
-    elsif user_agent.match?(/\Ahbuilder x\//i)
-      "hbuilder-x"
-    elsif user_agent.match?(/\bsafari\//i)
-      "safari"
-    end
-
-    if browser
-      os = if user_agent.match?(/android/i)
-        "android"
-      elsif user_agent.match?(/windows|win_/i)
-        "windows"
-      elsif user_agent.match?(/mac(?:intosh|os|_| )|darwin/i)
-        "macos"
-      elsif user_agent.match?(/\bcros(?:\b|[_-])|chrome\s*os/i)
-        "chromeos"
-      elsif user_agent.match?(/linux/i)
-        "linux"
-      else
-        ""
-      end
-      products = user_agent_products(user_agent.gsub(/\([^)]*\)/, " "), category:)
-      editor = editor_from_browser_plugin_chain(products) || browser
-      return { os:, editor:, ai_model: nil, err: nil }
-    end
+    browser = parse_browser_user_agent(user_agent, category:)
+    return browser if browser
 
     legacy_platform_product = parse_legacy_platform_product_user_agent(user_agent)
     return legacy_platform_product if legacy_platform_product
@@ -532,6 +512,51 @@ class WakatimeUserAgentParser
     return { os:, editor:, ai_model:, err: nil } if editor.present?
 
     { os:, editor: "", err: "failed to parse user agent string" }
+  end
+
+  def self.parse_browser_user_agent(user_agent, category:)
+    browser = browser_name(user_agent)
+    return unless browser
+
+    products = user_agent_products(user_agent.gsub(/\([^)]*\)/, " "), category:)
+    editor = editor_from_browser_plugin_chain(products) || browser
+    { os: browser_os(user_agent), editor:, ai_model: nil, err: nil }
+  end
+
+  def self.browser_name(user_agent)
+    if user_agent.match?(/\b(?:edg|edga|edge)\//i)
+      "edge"
+    elsif user_agent.match?(/\b(?:opr|opera)\//i)
+      "opera"
+    elsif user_agent.match?(/\bfirefox\//i)
+      "firefox"
+    elsif user_agent.match?(/\b(?:chrome|chromium)\//i)
+      "chrome"
+    elsif user_agent.match?(/\Ahbuilder x\//i)
+      "hbuilder-x"
+    elsif user_agent.match?(/\bsafari\//i)
+      "safari"
+    end
+  end
+
+  # This is not direct_user_agent_os in another order. The patterns and order
+  # differ too, so the two disagree on strings such as
+  # `(X11; CrOS x86_64) Chrome/120.0 Windows-wakatime/1.0` (windows here,
+  # chromeos there). Merging them would change stored OS values.
+  def self.browser_os(user_agent)
+    if user_agent.match?(/android/i)
+      "android"
+    elsif user_agent.match?(/windows|win_/i)
+      "windows"
+    elsif user_agent.match?(/mac(?:intosh|os|_| )|darwin/i)
+      "macos"
+    elsif user_agent.match?(/\bcros(?:\b|[_-])|chrome\s*os/i)
+      "chromeos"
+    elsif user_agent.match?(/linux/i)
+      "linux"
+    else
+      ""
+    end
   end
 
   def self.direct_user_agent_os(user_agent)
@@ -624,7 +649,7 @@ class WakatimeUserAgentParser
 
   private_class_method :ai_category?, :user_agent_products, :normalize_ai_product_aliases,
     :normalize_product_aliases, :normalize_continue_host_product,
-    :model_first_product_chain?, :user_agent_product, :meaningful_product?,
+    :model_first_product_chain?, :first_product_has_own_plugin?, :user_agent_product, :meaningful_product?,
     :matching_later_ai_agent_version?, :client_version_product?, :likely_ai_model_product?,
     :editor_first_product_chain?, :ai_agent_product?,
     :shift_first_non_metadata_product!, :extract_ai_model!, :standalone_model_product_chain?,
@@ -634,7 +659,8 @@ class WakatimeUserAgentParser
     :decorator_product?, :later_editor_evidence?,
     :plugin_matches_product?, :generic_host_plugin?, :normalize_editor, :runtime_product?, :normalize_os,
     :editor_from_platform,
-    :parse_browser_or_legacy_user_agent, :direct_user_agent_os, :editor_from_browser_plugin_chain,
+    :parse_browser_or_legacy_user_agent, :parse_browser_user_agent, :browser_name, :browser_os,
+    :direct_user_agent_os, :editor_from_browser_plugin_chain,
     :parse_legacy_onshape_user_agent, :parse_legacy_os_editor_user_agent,
     :parse_legacy_version_editor_user_agent, :parse_legacy_wakatime_editor_user_agent,
     :parse_legacy_platform_product_user_agent, :direct_os_product?

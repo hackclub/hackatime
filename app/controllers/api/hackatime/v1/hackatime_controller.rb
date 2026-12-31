@@ -67,10 +67,11 @@ class Api::Hackatime::V1::HackatimeController < ApplicationController
       render json: { responses: handle_heartbeat(heartbeat_array) }, status: :created
     else
       # POST /api/hackatime/v1/users/:id/heartbeats
-      heartbeat_array = Array.wrap(heartbeat_params)
-      return render_bad_request("No data provided...") if heartbeat_array.empty? || heartbeat_params.blank?
+      heartbeat = heartbeat_params
+      return render_bad_request("No data provided...") if heartbeat.blank?
 
-      response_body, response_status = handle_heartbeat(heartbeat_array).first
+      response_body, response_status = handle_heartbeat([ heartbeat ]).first
+      # WakaTime answers a single heartbeat with 202, so its clients get the status they expect.
       render json: response_body, status: response_status == 201 ? :accepted : response_status
     end
   end
@@ -186,16 +187,9 @@ class Api::Hackatime::V1::HackatimeController < ApplicationController
     total_duration = durations.values.sum.to_f
     return [] if total_duration == 0
 
-    h = ApplicationController.helpers
     durations.filter_map do |name, duration|
       next if duration <= 0
-      display_name = name.presence || "unknown"
-      display_name = case category
-      when "editor" then h.display_editor_name(display_name)
-      when "operating_system" then h.display_os_name(display_name)
-      when "language" then h.display_language_name(display_name)
-      else display_name
-      end
+      display_name = WakatimeService.display_name(category, name.presence || "unknown")
 
       hours, minutes, seconds = hms(duration)
       {
@@ -249,29 +243,29 @@ class Api::Hackatime::V1::HackatimeController < ApplicationController
     render_unauthorized unless @user
   end
 
-  # allow either heartbeat or heartbeats
   def heartbeat_bulk_params
-    if params[:_json].present?
-      { heartbeats: permit_heartbeat_collection(params[:_json]) }
-    elsif request.content_type&.include?("text/plain") && request.raw_post.present?
-      { heartbeats: permit_heartbeat_collection(parse_plain_json) }
-    else
-      hackatime = params.require(:hackatime)
-      { heartbeats: permit_heartbeat_collection(hackatime[:heartbeats]) }
-    end
+    { heartbeats: permit_heartbeat_collection(bare_heartbeat_body || params.require(:hackatime)[:heartbeats]) }
   end
 
   def heartbeat_params
-    if params[:_json].present?
-      permit_heartbeat(params[:_json].first) || {}
-    elsif request.content_type&.include?("text/plain") && request.raw_post.present?
-      parsed = parse_plain_json
-      parsed = [ parsed ] unless parsed.is_a?(Array)
-      permit_heartbeat(parsed.first) || {}
+    body = bare_heartbeat_body
+    heartbeat = if body
+      Array.wrap(body).first
     elsif params[:hackatime].present?
-      permit_heartbeat(params.require(:hackatime)) || {}
+      params.require(:hackatime)
     else
-      permit_heartbeat(params) || {}
+      params
+    end
+    permit_heartbeat(heartbeat) || {}
+  end
+
+  # Clients send heartbeats either as the whole body or under a hackatime key. A JSON array body
+  # arrives as _json and a text/plain body is parsed here. Returns nil when the body is not bare.
+  def bare_heartbeat_body
+    if params[:_json].present?
+      params[:_json]
+    elsif request.content_type&.include?("text/plain") && request.raw_post.present?
+      parse_plain_json || []
     end
   end
 
