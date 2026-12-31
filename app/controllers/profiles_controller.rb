@@ -3,15 +3,6 @@ class ProfilesController < InertiaController
 
   before_action :find_user
 
-  SOCIAL_LINKS = [
-    [ :github,   "GitHub",   :profile_github_url ],
-    [ :twitter,  "Twitter",  :profile_twitter_url ],
-    [ :bluesky,  "Bluesky",  :profile_bluesky_url ],
-    [ :linkedin, "LinkedIn", :profile_linkedin_url ],
-    [ :discord,  "Discord",  :profile_discord_url ],
-    [ :website,  "Website",  :profile_website_url ]
-  ].freeze
-
   def show
     return render_profile_not_found if @user.nil?
 
@@ -118,13 +109,8 @@ class ProfilesController < InertiaController
   def set_profile_social_preview
     @social_preview = true
     @page_title = @og_title = @twitter_title = profile_page_title
-    @og_description = @twitter_description = profile_social_description
+    @og_description = @twitter_description = "View #{@user.display_name}'s Hackatime coding profile."
     @og_image = @twitter_image = profile_og_image_url(username: @user.username)
-  end
-
-  def profile_social_description
-    return @user.profile_bio.to_s.squish.truncate(180) if @user.profile_bio.present?
-    "View #{@user.display_name}'s Hackatime coding profile."
   end
 
   def ensure_profile_og_image!
@@ -178,16 +164,8 @@ class ProfilesController < InertiaController
   def profile_summary_payload
     { display_name: @user.display_name,
       username: @user.username || "", avatar_url: @user.avatar_url,
-      trust_level: @user.public_trust_level, bio: @user.profile_bio,
-      social_links: profile_social_links, github_profile_url: @user.github_profile_url,
+      trust_level: @user.public_trust_level, github_profile_url: @user.github_profile_url,
       github_username: @user.github_username,
       streak_days: (@profile_visible ? @user.streak_days : nil) }
-  end
-
-  def profile_social_links
-    SOCIAL_LINKS.filter_map do |key, label, url_attr|
-      url = @user.public_send(url_attr)
-      { key: key.to_s, label: label, url: url } if url.present?
-    end
   end
 end

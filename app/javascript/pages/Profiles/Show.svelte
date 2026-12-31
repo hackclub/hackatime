@@ -25,8 +25,6 @@
       username: string;
       avatar_url: string;
       trust_level: string;
-      bio?: string | null;
-      social_links: { key: string; label: string; url: string }[];
       streak_days?: number | null;
     };
     dashboard_stats?: {
@@ -76,14 +74,6 @@
           </div>
 
           <p class="mt-1 text-sm text-muted">@{profile.username}</p>
-
-          {#if profile.bio}
-            <p
-              class="mt-4 whitespace-pre-wrap text-sm leading-6 text-surface-content/90"
-            >
-              {profile.bio}
-            </p>
-          {/if}
         </div>
       </div>
 
@@ -93,21 +83,6 @@
         </div>
       {/if}
     </div>
-
-    {#if profile.social_links.length > 0}
-      <div class="mt-6 flex flex-wrap gap-2">
-        {#each profile.social_links as link (link.key)}
-          <a
-            href={link.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            class="inline-flex items-center rounded-full border border-surface-200 bg-darker px-3 py-1.5 text-sm text-surface-content transition-colors hover:border-primary hover:text-primary"
-          >
-            {link.label}
-          </a>
-        {/each}
-      </div>
-    {/if}
   </section>
 
   {#if profile_visible && dashboard_stats}

@@ -22,6 +22,12 @@ class User < ApplicationRecord
   before_validation :normalize_username
   before_validation :normalize_display_name_override
   before_validation :normalize_timezone
+  # Unused. Drop these once no running release still loads them.
+  self.ignored_columns += %w[
+    profile_bio profile_github_url profile_twitter_url profile_bluesky_url
+    profile_linkedin_url profile_discord_url profile_website_url
+  ]
+
   encrypts :slack_access_token, :github_access_token, :hca_access_token
 
   validates :slack_uid, uniqueness: true, allow_nil: true
