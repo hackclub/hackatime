@@ -36,6 +36,20 @@ class LanguageUtilsTest < Minitest::Test
     assert_equal "Luau", LanguageUtils.fill_missing_language("PLAIN_TEXT", entity: "/a/main.luau")
     assert_equal "Luau", LanguageUtils.fill_missing_language("luau", entity: "/a/MAIN.LUAU")
     assert_equal "Luau", LanguageUtils.fill_missing_language(nil, entity: "/a/main.luau")
+
+    expected = {
+      [ "TypeScript", "/a/App.tsx" ] => "TSX",
+      [ "Bash", "/a/.env" ] => "Dotenv",
+      [ "Bash", "/a/.env.local" ] => "Dotenv",
+      [ "Java Server Page", "/a/show.html.erb" ] => "HTML+ERB",
+      [ "GDScript3", "/a/.gitignore" ] => "Ignore List",
+      [ "Docker", "/a/.dockerignore" ] => "Ignore List",
+      # Files these languages don't own keep what the client sent.
+      [ "TypeScript", "/a/app.ts" ] => "TypeScript",
+      [ "Shell", "/a/env.sh" ] => "Shell",
+      [ "Ezhil", "/a/config.example" ] => "Ezhil"
+    }
+    assert_equal expected, expected.keys.to_h { |(raw, entity)| [ [ raw, entity ], LanguageUtils.fill_missing_language(raw, entity:) ] }
   end
 
   def test_shared_extensions_go_to_the_language_they_belong_to

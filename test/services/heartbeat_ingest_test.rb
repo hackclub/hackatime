@@ -603,7 +603,7 @@ class HeartbeatIngestTest < ActiveSupport::TestCase
       time: 1_700_000_000.0,
       type: "file"
     }
-    # Stored before AUTHORITATIVE_EXTENSIONS existed, so its hash was computed
+    # Stored before AUTHORITATIVE_LANGUAGES existed, so its hash was computed
     # with the client-reported "Lua" rather than the corrected "Luau".
     create_legacy_imported_heartbeat(user, raw)
 
@@ -613,6 +613,33 @@ class HeartbeatIngestTest < ActiveSupport::TestCase
       assert_equal 0, result.persisted_count
       assert_equal 1, result.duplicate_count
     end
+  end
+
+  test "import heartbeat ingest recognizes legacy hashes stored with the client's tsx language" do
+    user = create(:user)
+    raw = { category: "coding", entity: "/home/dev/App.tsx", language: "TypeScript", project: "web", time: 1_700_000_000.0, type: "file" }
+    create_legacy_imported_heartbeat(user, raw)
+
+    assert_no_difference("user.heartbeats.count") do
+      result = HeartbeatIngest.call(user: user, mode: :import, heartbeats: [ raw ])
+
+      assert_equal 0, result.persisted_count
+      assert_equal 1, result.duplicate_count
+    end
+  end
+
+  test "direct heartbeat ingest records the language the file belongs to over the client's" do
+    user = create(:user)
+    sent = { "/home/dev/App.tsx" => "TypeScript", "/home/dev/.env" => "Bash", "/home/dev/app.ts" => "TypeScript" }
+
+    HeartbeatIngest.call(
+      user: user,
+      mode: :direct,
+      heartbeats: sent.each_with_index.map { |(entity, language), i| { entity:, language:, project: "web", time: 1_700_000_000.0 + i, type: "file" } }
+    )
+
+    assert_equal({ "/home/dev/App.tsx" => "TSX", "/home/dev/.env" => "Dotenv", "/home/dev/app.ts" => "TypeScript" },
+      user.heartbeats.pluck(:entity, :language).to_h)
   end
 
   test "import heartbeat ingest recognizes legacy hashes inferred before the extension overrides" do

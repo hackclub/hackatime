@@ -5,7 +5,9 @@ module LanguageUtils
   # But, we know better!
   # This means that we can just override the language when we think it's incorrect, and Hackatime
   # will be accurate Most Of The Time(tm). Without this, it's the opposite!
-  AUTHORITATIVE_EXTENSIONS = %w[.luau].freeze
+  # Editors send .tsx as TypeScript, .env as Bash and .erb as whatever the
+  # surrounding template looks like; the file name settles these.
+  AUTHORITATIVE_LANGUAGES = [ "Luau", "TSX", "Dotenv", "HTML+ERB", "Ignore List" ].freeze
   AUTO_DETECTED = "AUTO_DETECTED"
 
   def self.data
@@ -75,9 +77,8 @@ module LanguageUtils
   def self.detect_from_entity(entity, map: extension_map) = detect_from_filename(entity) || detect_from_extension(entity, map:)
 
   def self.authoritative_language(entity)
-    return nil if entity.blank?
-    return nil unless AUTHORITATIVE_EXTENSIONS.include?(File.extname(entity).downcase)
-    detect_from_extension(entity)
+    detected = detect_from_entity(entity)
+    detected if AUTHORITATIVE_LANGUAGES.include?(detected)
   end
 
   # Python's IDLE has no WakaTime plugin, so macos-wakatime sends window titles
@@ -104,7 +105,7 @@ module LanguageUtils
     filled || (auto_detected ? "Unknown" : nil)
   end
 
-  # The pre-override fill, without AUTHORITATIVE_EXTENSIONS or
+  # The pre-override fill, without AUTHORITATIVE_LANGUAGES or
   # EXTENSION_OVERRIDES. Kept so the import dedup path can reproduce fields
   # hashes stored before the overrides existed; routing those through the
   # overrides would compute hashes that never existed and re-importing an old
