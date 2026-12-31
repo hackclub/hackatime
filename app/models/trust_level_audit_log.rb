@@ -18,9 +18,6 @@ class TrustLevelAuditLog < ApplicationRecord
   scope :for_user, ->(user) { where(user: user) }
   scope :by_admin, ->(admin) { where(changed_by: admin) }
 
-  def trust_level_change_description = "#{previous_trust_level.capitalize} → #{new_trust_level.capitalize}"
-  def admin_name = changed_by&.display_name || "Deleted user"
-
   def edited? = edited_at.present?
 
   def editable_by?(editor)

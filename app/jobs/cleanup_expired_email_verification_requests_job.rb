@@ -3,9 +3,7 @@ class CleanupExpiredEmailVerificationRequestsJob < ApplicationJob
 
   include GoodJob::ActiveJobExtensions::Concurrency
 
-  good_job_control_concurrency_with(
-    total_limit: 1
-  )
+  good_job_concurrency_rule(label: name, apply_label: true, total_limit: 1)
 
   def perform
     EmailVerificationRequest.expired.update_all(deleted_at: Time.current)

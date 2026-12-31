@@ -22,6 +22,12 @@ class User < ApplicationRecord
   before_validation :normalize_username
   before_validation :normalize_display_name_override
   before_validation :normalize_timezone
+  # Unused. Drop these once no running release still loads them.
+  self.ignored_columns += %w[
+    profile_bio profile_github_url profile_twitter_url profile_bluesky_url
+    profile_linkedin_url profile_discord_url profile_website_url
+  ]
+
   encrypts :slack_access_token, :github_access_token, :hca_access_token
 
   validates :slack_uid, uniqueness: true, allow_nil: true
@@ -415,8 +421,6 @@ class User < ApplicationRecord
     email.split("@")&.first.truncate(10) + " (email sign-up)"
   end
 
-  def most_recent_direct_entry_heartbeat = heartbeats.where(source_type: :direct_entry).order(time: :desc).first
-
   def create_email_signin_token(continue_param: nil) = sign_in_tokens.create!(auth_type: :email, continue_param: continue_param)
 
   def rotate_api_keys!
@@ -429,8 +433,6 @@ class User < ApplicationRecord
     api_key.update!(token: SecureRandom.uuid_v4)
     api_key
   end
-
-  def find_valid_token(token) = sign_in_tokens.valid.find_by(token: token)
 
   HOME_FOLDER_PROJECT_WARNING_FLAG = :home_folder_project_warning
   HOME_FOLDER_PROJECT_WARNING_AFTER = 10.minutes
@@ -452,9 +454,6 @@ class User < ApplicationRecord
       claimed
     end
   end
-
-  def self.not_convicted = where.not(trust_level: User.trust_levels[:red])
-  def self.not_suspect = where(trust_level: [ User.trust_levels[:blue], User.trust_levels[:green] ])
 
   private
 

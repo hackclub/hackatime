@@ -88,9 +88,6 @@ class SessionsController < ApplicationController
 
       if slack_state&.dig("close_window")
         redirect_to close_window_path
-      elsif @user.previously_new_record?
-        session[:return_data] = build_return_data(continue_url)
-        redirect_to setup_path, notice: notice
       elsif @user.hca_id.nil?
         redirect_to hca_link_prompt_path(continue: continue_url), notice: notice
       elsif continue_url.present?
@@ -254,7 +251,7 @@ class SessionsController < ApplicationController
       reset_session
       session[:user_id] = valid_token.user_id
       continue_url = safe_return_url(valid_token.continue_param)
-      session[:return_data] = (valid_token.return_data || {}).merge(build_return_data(continue_url))
+      session[:return_data] = build_return_data(continue_url)
       if valid_token.user.hca_id.nil?
         session[:hca_link_prompt] = true
         redirect_to hca_link_prompt_path(continue: continue_url), notice: "Successfully signed in!"

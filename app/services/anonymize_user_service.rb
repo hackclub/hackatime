@@ -3,8 +3,6 @@ class AnonymizeUserService < ApplicationService
     slack_uid slack_username slack_avatar_url slack_access_token
     github_uid github_username github_avatar_url github_access_token
     hca_id hca_access_token country_code deprecated_name display_name_override
-    profile_bio profile_github_url profile_twitter_url profile_bluesky_url
-    profile_linkedin_url profile_discord_url profile_website_url
   ].freeze
 
   def self.call(user) = new(user).call

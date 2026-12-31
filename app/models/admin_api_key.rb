@@ -20,11 +20,13 @@ class AdminApiKey < ApplicationRecord
     "admin_api_keys:write" => "Create and revoke admin API keys"
   }.freeze
 
+  self.ignored_columns += %w[expiry_notice_sent_at] # unused
+
   belongs_to :user
 
   attribute :token, :string
   # Never write the plaintext token or its digest to versions; usage timestamps are noise.
-  has_paper_trail skip: %i[token token_bidx], ignore: %i[last_used_at usage_tracking_enqueued_at expiry_notice_sent_at]
+  has_paper_trail skip: %i[token token_bidx], ignore: %i[last_used_at usage_tracking_enqueued_at]
   blind_index :token, algorithm: :pbkdf2_sha256, cost: { iterations: 1 }
 
   normalizes :scopes, with: ->(scopes) { scopes.compact_blank.uniq }

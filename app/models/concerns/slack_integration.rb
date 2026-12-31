@@ -36,26 +36,24 @@ module SlackIntegration
   def update_slack_status
     return unless uses_slack_status?
 
-    current_status_response = HTTP.auth("Bearer #{slack_access_token}")
-      .get("https://slack.com/api/users.profile.get")
-
-    current_status = JSON.parse(current_status_response.body.to_s)
-
-    custom_status_regex = /spent on \w+ today$/
-    status_present = current_status.dig("profile", "status_text").present?
-    status_custom = !current_status.dig("profile", "status_text")&.match?(custom_status_regex)
-
-    return if status_present && status_custom
-
-    current_project = heartbeats.order(time: :desc).first&.project
-    current_project_duration = Time.use_zone(timezone) do
-      heartbeats.where(project: current_project)
-                .today
-                .duration_seconds
+    current_project, current_project_duration = Time.use_zone(timezone) do
+      todays_heartbeats = heartbeats.today.where(time: ..Time.current.to_f)
+        .where.not(project: [ nil, "", HeartbeatIngest::LAST_PROJECT_SENTINEL ])
+      project = todays_heartbeats.order(time: :desc).pick(:project)
+      [ project, project ? todays_heartbeats.where(project:).duration_seconds : 0 ]
     end
-    current_project_duration_formatted = ApplicationController.helpers.short_time_simple(current_project_duration)
-
     return if current_project_duration.zero?
+
+    current_status_response = HTTP.timeout(10).auth("Bearer #{slack_access_token}")
+      .get("https://slack.com/api/users.profile.get")
+    current_status = JSON.parse(current_status_response.body.to_s)
+    # Without the current status, a custom one could be overwritten.
+    return unless current_status["ok"]
+
+    status_text = current_status.dig("profile", "status_text")
+    return if status_text.present? && !status_text.match?(/ spent on .+ today\z/)
+
+    current_project_duration_formatted = ApplicationController.helpers.short_time_simple(current_project_duration)
 
     bucket = STATUS_EMOJI_BUCKETS.find { |threshold, _| current_project_duration < threshold }
     status_emoji = (bucket ? bucket.last : STATUS_EMOJI_OVERFLOW).sample
@@ -63,7 +61,7 @@ module SlackIntegration
     status_emoji = ":#{status_emoji}:"
     status_text = "#{current_project_duration_formatted} spent on #{current_project} today"
 
-    HTTP.auth("Bearer #{slack_access_token}")
+    HTTP.timeout(10).auth("Bearer #{slack_access_token}")
       .post("https://slack.com/api/users.profile.set", form: {
         profile: {
           status_text:,

@@ -75,7 +75,6 @@ class HeartbeatImportRunner < ApplicationService
   end
 
   def self.find_run(user:, import_id:) = user.heartbeat_import_runs.find_by(id: import_id)
-  def self.latest_run(user:) = HeartbeatImportRun.latest_for(user)
 
   def self.refresh_remote_run!(run)
     return run unless refreshable_remote_run?(run)

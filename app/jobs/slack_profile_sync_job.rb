@@ -3,10 +3,11 @@ class SlackProfileSyncJob < ApplicationJob
 
   include GoodJob::ActiveJobExtensions::Concurrency
 
-  good_job_control_concurrency_with(
+  good_job_concurrency_rule(
     enqueue_limit: 1,
     perform_limit: 1,
-    key: -> { "slack_profile_sync_job_#{arguments.first}" }
+    label: -> { "slack_profile_sync_job_#{arguments.first}" },
+    apply_label: true
   )
 
   def perform(user_id)

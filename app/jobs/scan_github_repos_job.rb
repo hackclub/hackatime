@@ -3,9 +3,10 @@ class ScanGithubReposJob < ApplicationJob
 
   include GoodJob::ActiveJobExtensions::Concurrency
 
-  good_job_control_concurrency_with(
+  good_job_concurrency_rule(
     total_limit: 1,
-    key: -> { "scan_github_repos_job_#{arguments.first.presence || 'all'}" }
+    label: -> { "scan_github_repos_job_#{arguments.first.presence || 'all'}" },
+    apply_label: true
   )
 
   def perform(user_id = nil)

@@ -4,9 +4,10 @@ class LeaderboardUpdateJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
 
   # Limits concurrency to 1 job per period/date combination
-  good_job_control_concurrency_with(
+  good_job_concurrency_rule(
     total_limit: 1,
-    key: -> { "leaderboard_#{arguments[0] || 'daily'}_#{arguments[1] || Date.current.to_s}" }
+    label: -> { "leaderboard_#{arguments[0] || 'daily'}_#{arguments[1] || Date.current.to_s}" },
+    apply_label: true
   )
 
   def perform(period = :daily, date = Date.current, force_update: false)

@@ -5,7 +5,6 @@ class HeartbeatImportRun < ApplicationRecord
   ACTIVE_STATES = %w[queued requesting_dump waiting_for_dump downloading_dump importing].freeze
   REMOTE_DUMP_POLLABLE_STATES = %w[queued requesting_dump waiting_for_dump].freeze
   REMOTE_SOURCE_KINDS = %w[wakatime_dump hackatime_v1_dump].freeze
-  WAKATIME_SOURCE_KINDS = %w[wakatime_dump wakatime_download_link].freeze
 
   belongs_to :user
 
@@ -35,9 +34,7 @@ class HeartbeatImportRun < ApplicationRecord
   scope :remote_imports, -> { where(source_kind: source_kinds.values_at(*REMOTE_SOURCE_KINDS)) }
 
   def remote? = REMOTE_SOURCE_KINDS.include?(source_kind)
-  def wakatime? = WAKATIME_SOURCE_KINDS.include?(source_kind)
   def terminal? = TERMINAL_STATES.include?(state)
-  def active_import? = ACTIVE_STATES.include?(state)
   def remote_dump_pollable? = REMOTE_DUMP_POLLABLE_STATES.include?(state)
 
   def cooldown_until
@@ -66,7 +63,6 @@ class HeartbeatImportRun < ApplicationRecord
   end
 
   def self.active_for(user) = where(user: user).active_imports.latest_first.first
-  def self.latest_for(user) = where(user: user).latest_first.first
 
   def self.remote_cooldown_until_for(user)
     latest_remote_request = where(user: user).remote_imports

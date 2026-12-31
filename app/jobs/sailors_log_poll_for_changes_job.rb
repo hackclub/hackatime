@@ -3,8 +3,10 @@ class SailorsLogPollForChangesJob < ApplicationJob
 
   include GoodJob::ActiveJobExtensions::Concurrency
 
-  good_job_control_concurrency_with(
-    total_limit: 1, key: -> { "sailors_log_poll_for_changes_job" }
+  good_job_concurrency_rule(
+    total_limit: 1,
+    label: -> { "sailors_log_poll_for_changes_job" },
+    apply_label: true
   )
 
   IGNORED_PROJECTS = [ "<<LAST_PROJECT>>", "Unknown" ].freeze

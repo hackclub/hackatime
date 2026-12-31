@@ -24,12 +24,4 @@ module AuthHelpers
     end
     true
   end
-
-  def require_ultraadmin!(redirect_path: root_path, alert: "You are not authorized to access this page.")
-    unless current_user&.admin_level == "ultraadmin"
-      redirect_to redirect_path, alert: alert
-      return false
-    end
-    true
-  end
 end

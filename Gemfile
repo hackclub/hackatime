@@ -9,8 +9,6 @@ gem "propshaft"
 gem "pg"
 # Use the Puma web server [https://github.com/puma/puma]
 gem "puma", ">= 5.0"
-# Build JSON APIs with ease [https://github.com/rails/jbuilder]
-gem "jbuilder"
 # PaperTrail for auditing
 gem "paper_trail"
 gem "blind_index", "~> 2.8"
@@ -57,9 +55,6 @@ gem "jwt", "~> 3.1"
 
 # Added from the code block
 gem "http"
-
-# Bulk import
-gem "activerecord-import"
 
 # Fast JSON parsing
 gem "oj"

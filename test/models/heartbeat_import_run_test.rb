@@ -21,7 +21,6 @@ class HeartbeatImportRunTest < ActiveSupport::TestCase
 
     assert run.valid?
     assert_not run.remote?
-    assert run.wakatime?
   end
 
   test "remote cooldown helper returns future timestamp for recent remote import" do

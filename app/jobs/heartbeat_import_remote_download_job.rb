@@ -3,8 +3,10 @@ class HeartbeatImportRemoteDownloadJob < ApplicationJob
 
   include GoodJob::ActiveJobExtensions::Concurrency
 
-  good_job_control_concurrency_with(
-    total_limit: 1, key: -> { "heartbeat_import_remote_download_job_#{arguments.first}" }
+  good_job_concurrency_rule(
+    total_limit: 1,
+    label: -> { "heartbeat_import_remote_download_job_#{arguments.first}" },
+    apply_label: true
   )
 
   retry_on HeartbeatImportDumpClient::TransientError,

@@ -15,7 +15,6 @@ class ProjectRepoMapping < ApplicationRecord
 
   scope :active, -> { where(archived_at: nil) }
   scope :archived, -> { where.not(archived_at: nil) }
-  scope :all_statuses, -> { unscoped.where(nil) }
 
   after_commit :sync_repository, on: [ :create, :update ], if: -> { repo_url_required? && saved_change_to_repo_url? }
 

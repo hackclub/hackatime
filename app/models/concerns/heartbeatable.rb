@@ -190,11 +190,6 @@ module Heartbeatable
       spans
     end
 
-    def duration_formatted(scope = all)
-      seconds = duration_seconds(scope)
-      format("%02d:%02d:%02d", seconds / 3600, (seconds % 3600) / 60, seconds % 60)
-    end
-
     def duration_simple(scope = all)
       # 3 hours 10 min => "3 hrs" / 1 hour 10 min => "1 hr" / 10 min => "10 min"
       seconds = duration_seconds(scope)
