@@ -33,7 +33,9 @@ You need Blender 4.2 or newer.
 <img src={installLight.src} width={440} alt="Blender's Install from Disk dialog with Enable Add-on ticked" data-docs-theme="light" />
 <img src={installDark.src} width={440} alt="Blender's Install from Disk dialog with Enable Add-on ticked" data-docs-theme="dark" />
 
-That's it! The plugin will use your settings from Step 2. You can see them in **Edit → Preferences → Add-ons**, under **Blender Hackatime**.
+If the bottom of the Blender window says **Hackatime can't send your time**, click **Allow Online Access**. This turns on Blender's own setting, which also lets other add-ons use the internet.
+
+That's it! The plugin will use your settings from Step 2. To see them, open **Edit → Preferences → Add-ons** and click the arrow to the left of **Blender Hackatime**.
 
 <img src={preferencesLight.src} width={760} alt="Blender Hackatime preferences showing that the API key is set" data-docs-theme="light" />
 <img src={preferencesDark.src} width={760} alt="Blender Hackatime preferences showing that the API key is set" data-docs-theme="dark" />
@@ -46,6 +48,7 @@ If it says **API key: not set**, click **Set Hackatime API Key** and paste the `
 ## Troubleshooting
 
 - **Not seeing your time?** Make sure you completed the [setup page](https://hackatime.hackclub.com/setup) first and saved your file. Heartbeats can take a few minutes to show up.
+- **Got a folder instead of a zip?** Safari unzips downloads by default, and Blender can't install the folder. Move the zip from the Trash back to your Downloads folder, then drag it into Blender.
 - **Nothing happens when you drag the zip in?** Check that you have Blender 4.2 or newer. You can also open **Edit → Preferences → Add-ons**, click the arrow in the top-right corner, choose **Install from Disk...** and pick the zip.
 - **Uploader not found?** The add-on downloads hackatime-cli from GitHub the first time it runs. Check your connection and restart Blender.
 - **Something else?** Look for a **Last error** line in the add-on's preferences.
