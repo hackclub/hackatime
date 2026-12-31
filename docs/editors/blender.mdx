@@ -1,0 +1,59 @@
+---
+title: Blender
+sidebar: { icon: "/images/editor-icons/blender-32.webp" }
+---
+import installLight from "./images/blender-install-light.png";
+import installDark from "./images/blender-install-dark.png";
+import preferencesLight from "./images/blender-preferences-light.png";
+import preferencesDark from "./images/blender-preferences-dark.png";
+import apiKeyLight from "./images/blender-api-key-light.png";
+import apiKeyDark from "./images/blender-api-key-dark.png";
+
+![Blender](../../public/images/editor-icons/blender-128.png)
+
+Let's set up Blender to count how much time you spend creating!
+
+## Step 1: Make a Hackatime account
+
+Go to [Hackatime](https://hackatime.hackclub.com) and make an account. Then log in.
+
+## Step 2: Get your settings ready
+
+Click this link to the [setup page](https://hackatime.hackclub.com/setup). It will set up your device so it works with Hackatime.
+
+## Step 3: Add the plugin to Blender
+
+You need Blender 4.2 or newer.
+
+1. Download [blender-hackatime.zip](https://github.com/hackclub/blender-hackatime/releases/latest/download/blender-hackatime.zip) and don't unzip it
+2. Open Blender
+3. Drag the zip into the Blender window
+4. Click **OK**
+
+<img src={installLight.src} width={440} alt="Blender's Install from Disk dialog with Enable Add-on ticked" data-docs-theme="light" />
+<img src={installDark.src} width={440} alt="Blender's Install from Disk dialog with Enable Add-on ticked" data-docs-theme="dark" />
+
+If the bottom of the Blender window says **Hackatime can't send your time**, click **Allow Online Access**. This turns on Blender's own setting, which also lets other add-ons use the internet.
+
+That's it! The plugin will use your settings from Step 2. To see them, open **Edit → Preferences → Add-ons** and click the arrow to the left of **Blender Hackatime**.
+
+<img src={preferencesLight.src} width={760} alt="Blender Hackatime preferences showing that the API key is set" data-docs-theme="light" />
+<img src={preferencesDark.src} width={760} alt="Blender Hackatime preferences showing that the API key is set" data-docs-theme="dark" />
+
+If it says **API key: not set**, click **Set Hackatime API Key** and paste the `api_key` value from the configuration shown in your [Hackatime setup settings](https://hackatime.hackclub.com/my/settings/setup).
+
+<img src={apiKeyLight.src} width={440} alt="Set Hackatime API Key dialog in Blender" data-docs-theme="light" />
+<img src={apiKeyDark.src} width={440} alt="Set Hackatime API Key dialog in Blender" data-docs-theme="dark" />
+
+## Troubleshooting
+
+- **Not seeing your time?** Make sure you completed the [setup page](https://hackatime.hackclub.com/setup) first and saved your file. Heartbeats can take a few minutes to show up.
+- **Got a folder instead of a zip?** Safari unzips downloads by default, and Blender can't install the folder. Move the zip from the Trash back to your Downloads folder, then drag it into Blender.
+- **Nothing happens when you drag the zip in?** Check that you have Blender 4.2 or newer. You can also open **Edit → Preferences → Add-ons**, click the arrow in the top-right corner, choose **Install from Disk...** and pick the zip.
+- **Uploader not found?** The add-on downloads hackatime-cli from GitHub the first time it runs. Check your connection and restart Blender.
+- **Something else?** Look for a **Last error** line in the add-on's preferences.
+- **Still stuck?** Ask for help in [Hack Club Slack](https://hackclub.slack.com) (#hackatime-help channel).
+
+## What happens next
+
+Start creating and save your file! Your time will show up on your [Hackatime page](https://hackatime.hackclub.com) in a few minutes.

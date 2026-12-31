@@ -1,0 +1,406 @@
+#!/usr/bin/env python3
+"""Save a finished orb setup, and restore it into an empty orb.
+
+.agents/setup leaves everything it made in Docker's data directory and in a few
+gitignored paths. "pack" writes those files out as blobs, which CI publishes to
+GHCR. "restore" streams them back, so a cold orb skips the image build, the
+dependency installs, the asset builds and the database seed.
+
+Orbs run the same Debian release as the development images, so many files in the
+images already exist on the orb. Those are hard-linked instead of downloaded when
+their path, size and modification time all match, as in rsync's quick check. The
+rest are read from system.pack, where every file is compressed on its own so one
+range request can fetch it.
+
+Restoring prints "docker" once Docker can start and "database" once the db
+container can, so that they start while the rest is still downloading.
+
+  sudo .agents/orb-state pack OUTPUT_DIR   (stops Docker)
+  sudo .agents/orb-state restore
+"""
+
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+REPOSITORY = "hackclub/hackatime"
+TAG = "orb-state"
+REPO = Path(__file__).resolve().parent.parent
+DOCKER = Path("/var/lib/docker")
+
+STATE_PATHS = [
+    DOCKER,
+    Path("/usr/libexec/docker/cli-plugins/docker-compose"),
+    *(
+        REPO / path
+        for path in (
+            ".amp/setup-cache",
+            "app/javascript/api",
+            "public",
+            "tmp/build-stamps",
+            "tmp/cache",
+        )
+    ),
+]
+# A file in an unpacked image layer, split into the layer and its path in the image.
+LAYER = re.compile(r".*/snapshots/\d+/fs(?=/|$)")
+LAYER_FILE = re.compile(r".*/snapshots/\d+/fs(?P<path>/usr/(?!local/).*)")
+# Everything Docker needs to start. The rest of its data is only read when a
+# container starts, so Docker can start while that is still downloading.
+DOCKER_CORE = re.compile(
+    r"/var/lib/docker/(?!containerd/.*/snapshots/\d+/fs/|volumes/[^/]+_(bundle_cache|node_modules)/).*"
+    r"|/usr/libexec/docker/.*"
+)
+OMITTED = re.compile(
+    # Orbs have their own Chrome, which .agents/setup gives to the browser tests.
+    r".*/fs/root/\.cache/ms-playwright"
+    # Containers use the copies in the volumes. If someone deletes those, the
+    # entrypoint installs them again.
+    r"|.*/fs/(usr/local/bundle|app/node_modules)/[^/]+"
+    # Nothing in an orb loads these: leftovers from installing gems, source maps and
+    # musl builds of packages, and fonts for Chinese and Japanese, translations and
+    # locale sources in the images.
+    r"|.*/gems/[^/]+/ext/.*\.o|.*/fs/usr/local/lib/ruby/gems/[^/]+/cache/.*"
+    r"|.*/node_modules/.*\.map|.*/node_modules/_data/\.bun/[^/]+-musl@[^/]+"
+    r"|.*/fs/usr/share/(fonts/truetype/wqy|fonts/opentype/(ipafont-gothic|unifont)|i18n|locale)"
+    # PostgreSQL only uses this to inline functions into JIT code, and does without it.
+    r"|.*/fs/usr/lib/postgresql/[^/]+/lib/bitcode"
+)
+LINK_MIN_BYTES = 16 * 1024
+SHARD_BYTES = 64 * 1024 * 1024
+DOWNLOADS = 8
+# GHCR connections sometimes go silent for many seconds. Reconnect well before that.
+CURL = ["curl", "-fsL", "--connect-timeout", "2", "--speed-limit", "1", "--speed-time", "2"]
+DOWNLOAD_ATTEMPTS = 5
+FETCH_MAX_GAP = 128 * 1024
+FETCH_MAX_BYTES = 8 * 1024 * 1024
+TAR = ["tar", "--xattrs", "--xattrs-include=*", "--numeric-owner"]
+ZSTD_WINDOW = "--long=27"
+
+
+def run_pipeline(*commands, feed=None, stdout=None):
+    """Run commands joined by pipes, failing if any of them fails.
+
+    If given, feed is called with a pipe to write the first command's input to."""
+    stdin = feed and subprocess.PIPE
+    processes = []
+    for i, command in enumerate(commands):
+        last = i == len(commands) - 1
+        process = subprocess.Popen(
+            command, stdin=stdin, stdout=stdout if last else subprocess.PIPE
+        )
+        if i > 0:
+            stdin.close()
+        stdin = process.stdout
+        processes.append(process)
+    if feed:
+        with processes[0].stdin as pipe:
+            feed(pipe)
+    for command, process in zip(commands, processes):
+        if process.wait() != 0:
+            raise RuntimeError(f"{command[0]} exited with {process.returncode}")
+
+
+def tracked_files():
+    output = subprocess.check_output(
+        ["git", "-c", f"safe.directory={REPO}", "ls-files", "-z"], cwd=REPO
+    )
+    return {REPO / name for name in output.decode().split("\0") if name}
+
+
+def walk(root, skip):
+    """Yield (path, lstat) for everything under root, parents first."""
+    if root in skip:
+        return
+    info = root.lstat()
+    # Compressed layers are only needed to unpack an image, which is already done.
+    # Docker keeps the small manifests and configs in the same directory.
+    if "/io.containerd.content.v1.content/blobs/" in str(root) and info.st_size > 2**20:
+        return
+    if stat.S_ISSOCK(info.st_mode) or OMITTED.fullmatch(str(root)):
+        return
+    yield root, info
+    if stat.S_ISDIR(info.st_mode):
+        for child in sorted(root.iterdir()):
+            yield from walk(child, skip)
+
+
+def stop_docker():
+    """Stop Docker, and return the layer directories that make up the db container."""
+
+    def compose(*arguments):
+        return subprocess.check_output(["docker", "compose", *arguments], cwd=REPO, text=True)
+
+    # Leave containers that are created but have not run. Creating one makes Docker
+    # unmount an overlay, which flushes the whole filesystem, and that takes seconds
+    # just after a restore. Running web fills its layer with package caches.
+    compose("--profile", "portal", "down")
+    compose("up", "-d", "db")
+    mounts = compose("exec", "-T", "db", "cat", "/proc/mounts")
+    layers = set(re.findall(r"[^=:,]*/snapshots/\d+/fs(?=[:,])", mounts.splitlines()[0]))
+    if not layers:
+        raise RuntimeError("Could not find the layers of the db container")
+    compose("stop")
+    compose("create")
+    # The build cache holds a second copy of every image layer.
+    subprocess.run(["docker", "builder", "prune", "--all", "--force"], check=True)
+    pid = int(Path("/run/docker.pid").read_text())
+    os.kill(pid, 15)
+    while Path(f"/proc/{pid}").exists():
+        time.sleep(0.1)
+    return layers
+
+
+def strip_ruby_libraries():
+    """Remove debug symbols from Ruby and its gems, which are most of their size."""
+    roots = [*DOCKER.glob("containerd/daemon/*/snapshots/*/fs/usr/local"),
+             *DOCKER.glob("volumes/*_bundle_cache/_data")]
+
+    def is_x86_64_library(path):
+        if path.is_symlink() or not path.is_file():
+            return False
+        with path.open("rb") as file:
+            header = file.read(20)
+        # Some gems also ship libraries for other machines, which strip rejects.
+        return header[:4] == b"\x7fELF" and header[18:20] == b"\x3e\x00"
+
+    libraries = [p for root in roots for p in root.rglob("*.so*") if is_x86_64_library(p)]
+    subprocess.run(
+        ["strip", "--preserve-dates", "--strip-unneeded", *map(str, libraries)], check=True
+    )
+
+
+def pack(output):
+    output.mkdir(parents=True)
+    database_layers = stop_docker()
+    strip_ruby_libraries()
+    tracked = tracked_files()
+    # The orb's checkout has these directories too, with its own user as the owner.
+    checked_out = {parent for path in tracked for parent in path.parents}
+    entries = [
+        entry
+        for root in STATE_PATHS
+        if root.exists()
+        for entry in walk(root, tracked)
+        if entry[0] not in checked_out
+    ]
+
+    def part(path):
+        layer = LAYER.match(str(path))
+        if layer and layer[0] in database_layers:
+            return "database"
+        return "core" if DOCKER_CORE.fullmatch(str(path)) else "rest"
+
+    directories = []
+    links = {"database": [], "rest": []}
+    groups = {"core": {}, "database": {}, "rest": {}}
+    for path, info in entries:
+        match = LAYER_FILE.fullmatch(str(path))
+        if stat.S_ISDIR(info.st_mode):
+            directories.append(path)
+        elif (
+            match
+            and stat.S_ISREG(info.st_mode)
+            and info.st_size >= LINK_MIN_BYTES
+            and not os.listxattr(path)
+        ):
+            links[part(path)].append((path, info, match["path"]))
+        else:
+            groups[part(path)].setdefault(info.st_ino, (info.st_size, []))[1].append(path)
+
+    def compress(paths, name):
+        listing = "\0".join(str(p).lstrip("/") for p in paths).encode()
+        names = output / f"{name}.list"
+        names.write_bytes(listing)
+        with open(output / name, "wb") as out:
+            run_pipeline(
+                [*TAR, "-C", "/", "--no-recursion", "--null", "-T", str(names), "-cf", "-"],
+                ["zstd", "-q", "-19", ZSTD_WINDOW, "-c"],
+                stdout=out,
+            )
+        names.unlink()
+
+    # Similar files compress best next to each other. Hard links stay in one shard.
+    def ordered(name):
+        return sorted(
+            groups[name].values(), key=lambda g: (g[1][0].suffix, g[1][0].name, str(g[1][0]))
+        )
+
+    shards, size = [[]], 0
+    for bytes_, paths in ordered("rest"):
+        if size and size + bytes_ > SHARD_BYTES:
+            shards.append([])
+            size = 0
+        shards[-1].extend(paths)
+        size += bytes_
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        jobs = [pool.submit(compress, directories, "directories.tar.zst")]
+        for name in ("core", "database"):
+            paths = [path for _, group in ordered(name) for path in group]
+            jobs.append(pool.submit(compress, paths, f"{name}.tar.zst"))
+        jobs += [pool.submit(compress, s, f"shard-{i:02}.tar.zst") for i, s in enumerate(shards)]
+        index, offset = {}, 0
+        with open(output / "system.pack", "wb") as out:
+            for name, files in links.items():
+                index[name] = []
+                compressed = pool.map(
+                    lambda f: subprocess.check_output(["zstd", "-q", "-19", "-c", str(f[0])]), files
+                )
+                for (path, info, host_path), data in zip(files, compressed):
+                    out.write(data)
+                    index[name].append(
+                        [str(path), host_path, info.st_size, int(info.st_mtime),
+                         stat.S_IMODE(info.st_mode), info.st_uid, info.st_gid, offset, len(data)]
+                    )
+                    offset += len(data)
+        for job in jobs:
+            job.result()
+    with open(output / "index.json.zst", "wb") as out:
+        subprocess.run(["zstd", "-q", "-19", "-c"], input=json.dumps(index).encode(), stdout=out, check=True)
+
+
+def published_blobs():
+    """Map each published file name to (URL, size), and return curl's arguments for them."""
+
+    def get(url, *arguments):
+        return json.loads(subprocess.check_output([*CURL, "--retry", "3", *arguments, url]))
+
+    registry = f"https://ghcr.io/v2/{REPOSITORY}"
+    token = get(f"https://ghcr.io/token?scope=repository:{REPOSITORY}:pull")["token"]
+    authorization = ["-H", f"Authorization: Bearer {token}"]
+    accept = ["-H", "Accept: application/vnd.oci.image.manifest.v1+json"]
+    manifest = get(f"{registry}/manifests/{TAG}", *authorization, *accept)
+    blobs = {
+        layer["annotations"]["org.opencontainers.image.title"]: (
+            f"{registry}/blobs/{layer['digest']}",
+            layer["size"],
+        )
+        for layer in manifest["layers"]
+    }
+    return blobs, authorization
+
+
+def restore():
+    blobs, authorization = published_blobs()
+
+    def download(name, output, start=0, end=None):
+        """Write part of a published file to output, resuming where a connection stalls."""
+        url, size = blobs[name]
+        end = end or size
+        attempts = DOWNLOAD_ATTEMPTS
+        while start < end:
+            result = subprocess.run(
+                [*CURL, *authorization, "-r", f"{start}-{end - 1}", "-w", "%{stderr}%{size_download}", url],
+                stdout=output, stderr=subprocess.PIPE,
+            )
+            start += int(result.stderr)
+            if start < end:
+                attempts -= 1
+                print(f"{name}: curl exited with {result.returncode}, {end - start} bytes left", file=sys.stderr)
+                if not attempts:
+                    raise RuntimeError(f"Could not download {name}")
+
+    def read(name, start=0, end=None):
+        with os.fdopen(os.memfd_create(name), "rb") as memory:
+            download(name, memory, start, end)
+            memory.seek(0)
+            return memory.read()
+
+    def extract(name):
+        run_pipeline(
+            ["zstd", "-q", "-d", ZSTD_WINDOW, "-c"],
+            [*TAR, "-C", "/", "-xpf", "-", "--keep-directory-symlink"],
+            feed=lambda pipe: download(name, pipe),
+        )
+
+    def link(entry):
+        """Hard-link a file the orb already has. Returns whether it could."""
+        path, host_path, size, mtime, mode, uid, gid, *_ = entry
+        try:
+            info = os.lstat(host_path)
+            if (
+                stat.S_ISREG(info.st_mode)
+                and (info.st_size, int(info.st_mtime), stat.S_IMODE(info.st_mode), info.st_uid, info.st_gid)
+                == (size, mtime, mode, uid, gid)
+            ):
+                os.link(host_path, path)
+                return True
+        except OSError:
+            pass
+        return False
+
+    def fetch(entries):
+        """Download files that lie close together in system.pack."""
+        start = entries[0][7]
+        end = entries[-1][7] + entries[-1][8]
+        data = read("system.pack", start, end)
+        frames = b"".join(data[e[7] - start : e[7] - start + e[8]] for e in entries)
+        contents = subprocess.run(
+            ["zstd", "-q", "-d", "-c"], input=frames, stdout=subprocess.PIPE, check=True
+        ).stdout
+        if len(contents) != sum(entry[2] for entry in entries):
+            raise RuntimeError("system.pack does not match its index")
+        position = 0
+        for path, _, size, mtime, mode, uid, gid, *_ in entries:
+            Path(path).write_bytes(contents[position : position + size])
+            position += size
+            os.chown(path, uid, gid)
+            os.chmod(path, mode)
+            os.utime(path, (mtime, mtime))
+
+    def link_or_fetch(entries):
+        """Link what the orb has, and start downloading the rest."""
+        runs = []
+        for entry in entries:
+            if link(entry):
+                continue
+            if (
+                runs
+                and entry[7] - (runs[-1][-1][7] + runs[-1][-1][8]) < FETCH_MAX_GAP
+                and entry[7] - runs[-1][0][7] < FETCH_MAX_BYTES
+            ):
+                runs[-1].append(entry)
+            else:
+                runs.append([entry])
+        return [fetches.submit(fetch, run) for run in runs]
+
+    def finish(jobs, event=None):
+        for job in jobs:
+            job.result()
+        if event:
+            print(event, flush=True)
+
+    # Two pools, so that small fetches do not queue behind the large shards.
+    with ThreadPoolExecutor(DOWNLOADS) as shards, ThreadPoolExecutor(DOWNLOADS) as fetches:
+        index_zst = fetches.submit(read, "index.json.zst")
+        first = [shards.submit(extract, name) for name in ("directories.tar.zst", "core.tar.zst")]
+        database = shards.submit(extract, "database.tar.zst")
+        # Start the largest first, so no long download is left running alone.
+        largest_first = sorted(blobs, key=lambda name: -blobs[name][1])
+        rest = [shards.submit(extract, name) for name in largest_first if name.startswith("shard-")]
+        finish(first, "docker")
+        index = json.loads(
+            subprocess.check_output(["zstd", "-q", "-d", "-c"], input=index_zst.result())
+        )
+        database_files = link_or_fetch(index["database"])
+        rest += link_or_fetch(index["rest"])
+        finish([database, *database_files], "database")
+        finish(rest)
+
+
+if __name__ == "__main__":
+    match sys.argv[1:]:
+        case ["pack", output]:
+            pack(Path(output))
+        case ["restore"]:
+            # Unpacking uses every core. Let Docker and PostgreSQL start first.
+            os.nice(10)
+            restore()
+        case _:
+            sys.exit(__doc__)

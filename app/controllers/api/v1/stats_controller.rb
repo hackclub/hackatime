@@ -38,7 +38,7 @@ class Api::V1::StatsController < ApplicationController
 
     # /api/v1/users/current/stats?filter_by_project=harbor,high-seas
     filter_by_projects = params[:filter_by_project].presence&.split(",")
-    filter_by_categories = params[:filter_by_category].presence&.split(",")
+    filter_by_categories = params[:filter_by_category].presence&.split(",")&.compact_blank&.map { Heartbeat.normalize_category(it) }
     scope = filter_by_projects ? @user.heartbeats.where(project: filter_by_projects) : nil
 
     enabled_features = params[:features]&.split(",")&.map(&:to_sym) || %i[languages]

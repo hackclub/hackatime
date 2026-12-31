@@ -428,6 +428,13 @@ class WakatimeUserAgentParserTest < Minitest::Test
     assert_equal "android", result[:os]
   end
 
+  def test_parse_user_agent_leaves_the_os_blank_for_lapse
+    result = WakatimeUserAgentParser.parse("wakatime/lapse (lapse) lapse/2.0.0 lapse/2.0.0", category: "timelapsing")
+
+    assert_equal "", result[:os]
+    assert_equal "lapse", result[:editor]
+  end
+
   def test_parse_user_agent_handles_legacy_os_editor_pairs
     cases = {
       "Windows/VSCode (Windows/11; Python/3.12.10) CircuPlay" => [ "windows", "vscode" ],
