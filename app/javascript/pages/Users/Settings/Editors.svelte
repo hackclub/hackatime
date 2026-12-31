@@ -61,7 +61,7 @@
           id="extension_template"
           name="user[hackatime_extension_text_template]"
           bind:value={user.hackatime_extension_text_template}
-          maxlength="100"
+          maxlength={100}
           placeholder={'Coding for {time} today!'}
         />
         <p class="mt-2 text-xs text-surface-content">
