@@ -32,6 +32,25 @@ class UserTest < ActiveSupport::TestCase
     clear_enqueued_jobs
     ActiveJob::Base.queue_adapter = @original_queue_adapter
   end
+  test "formats custom extension text with tracked time" do
+    user = create(
+      :user,
+      hackatime_extension_text_type: :custom_text,
+      hackatime_extension_text_template: "Coding for {time} today!"
+    )
+
+    assert_equal "Coding for 1h today!", user.format_extension_text(3600)
+  end
+
+  test "falls back to tracked time when custom template is blank" do
+    user = create(
+      :user,
+      hackatime_extension_text_type: :custom_text,
+      hackatime_extension_text_template: ""
+    )
+
+    assert_equal "1h", user.format_extension_text(3600)
+  end
 
   test "timezone validation preserves IANA identifiers and rejects unknown values" do
     user = create(:user)

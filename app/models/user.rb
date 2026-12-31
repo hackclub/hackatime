@@ -35,6 +35,7 @@ class User < ApplicationRecord
     if: :will_save_change_to_username?,
     allow_nil: true
   validates :display_name_override, length: { maximum: DISPLAY_NAME_MAX_LENGTH }, allow_nil: true
+  validates :hackatime_extension_text_template, length: { maximum: 100 }, allow_nil: true
   validates :leaderboard_shadowban_reason, presence: true, if: :leaderboard_shadowbanned?
   validate :leaderboard_shadowban_expiration_must_be_in_the_future
   validate :username_must_be_visible
@@ -337,7 +338,8 @@ class User < ApplicationRecord
   enum :hackatime_extension_text_type, {
     simple_text: 0,
     clock_emoji: 1,
-    compliment_text: 2
+    compliment_text: 2,
+    custom_text: 3
   }
 
   after_update_commit :invalidate_activity_graph_cache, if: :saved_change_to_timezone?
@@ -356,6 +358,9 @@ class User < ApplicationRecord
 
   def format_extension_text(duration)
     case hackatime_extension_text_type
+    when "custom_text"
+      template = hackatime_extension_text_template.presence || "{time}"
+      template.gsub("{time}", ::ApplicationController.helpers.short_time_simple(duration))
     when "simple_text"
       return "Start coding!" if duration.zero?
       ::ApplicationController.helpers.short_time_simple(duration)

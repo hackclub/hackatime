@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_31_000000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_31_114119) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_stat_statements"
@@ -417,7 +417,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_31_000000) do
     t.index ["user_id", "time"], name: "idx_heartbeats_user_time_active", where: "(deleted_at IS NULL)"
     t.index ["user_id", "time"], name: "idx_heartbeats_user_time_project_language", where: "((deleted_at IS NULL) AND (project IS NOT NULL) AND ((project)::text <> ''::text))", include: ["id", "project", "language"]
     t.index ["user_id"], name: "index_heartbeats_on_user_id"
-    t.check_constraint "category::text = lower(btrim(category::text, ' \t\n\r\f\v'::text)) AND (category::text <> ALL (ARRAY[''::character varying, 'ai_coding'::character varying]::text[]))", name: "heartbeats_category_normalized"
+    t.check_constraint "category::text = lower(btrim(category::text, ' \t\n\r\f\v'::text)) AND (category::text <> ALL (ARRAY[''::character varying::text, 'ai_coding'::character varying::text]))", name: "heartbeats_category_normalized"
   end
 
   create_table "instance_import_sources", force: :cascade do |t|
@@ -762,6 +762,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_31_000000) do
     t.string "username"
     t.boolean "uses_slack_status", default: false, null: false
     t.boolean "weekly_summary_email_enabled", default: true, null: false
+    t.string "hackatime_extension_text_template"
     t.index "lower((username)::text)", name: "index_users_on_lower_username_unique", unique: true
     t.index ["display_name_override"], name: "index_users_on_display_name_override_trgm", opclass: :gin_trgm_ops, using: :gin
     t.index ["github_uid", "github_access_token"], name: "index_users_on_github_uid_and_access_token"
