@@ -43,7 +43,16 @@ module LanguageUtils
   private_class_method :build_lookup
 
   def self.alias_map = @alias_map ||= build_lookup("aliases", include_name_as_key: true)
-  def self.extension_map = @extension_map ||= build_lookup("extensions")
+
+  # Several Linguist languages claim these extensions, and the lookup's pick
+  # is rarely the one people write (.ts would be XML).
+  EXTENSION_OVERRIDES = {
+    ".ts" => "TypeScript", ".tsx" => "TSX", ".rs" => "Rust", ".cs" => "C#", ".json" => "JSON", ".txt" => "Text",
+    ".sql" => "SQL", ".ex" => "Elixir", ".pl" => "Perl", ".r" => "R", ".fs" => "F#", ".h" => "C",
+    ".mm" => "Objective-C++", ".bf" => "Brainfuck"
+  }.freeze
+
+  def self.extension_map = @extension_map ||= build_lookup("extensions").merge(EXTENSION_OVERRIDES)
   def self.filename_map = @filename_map ||= build_lookup("filenames")
 
   # Resolve a raw language string to its canonical name.
