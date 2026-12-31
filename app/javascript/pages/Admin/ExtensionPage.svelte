@@ -85,8 +85,8 @@
               <p class="mt-0.5 text-sm text-muted">{person.detail}</p>
             </div>
           </div>
-          <div class="flex shrink-0 items-center justify-between gap-4">
-            <div class="flex gap-3 sm:gap-4">
+          <div class="flex shrink-0 flex-wrap items-center justify-between gap-4">
+            <div class="flex flex-wrap gap-3 sm:gap-4">
               {#each person.values as value (value.label)}
                 <div class="flex items-center gap-2">
                   <ValueRing cell={value} />
