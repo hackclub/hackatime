@@ -441,7 +441,7 @@ class WakatimeUserAgentParser
     return "macos" if platform.match?(/\A(?:darwin|macintosh)(?:;|\z)/i)
     return "ios" if platform.match?(/\A(?:iphone|ipad)\z/i)
     return "" if platform.match?(
-      /\A(?:blender(?:-|$)|c# client\z|none(?:-|$)|os_name\z|python client\z|termux-wakatime\z|vs\s?code(?:\/|,|$)|web\z|webstorm\z)/i
+      /\A(?:blender(?:-|$)|c# client\z|lapse\z|none(?:-|$)|os_name\z|python client\z|termux-wakatime\z|vs\s?code(?:\/|,|$)|web\z|webstorm\z)/i
     )
 
     candidate = platform.to_s.sub(/\A\(/, "").split(/[\s)_-]/).first.to_s.downcase
