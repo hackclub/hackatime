@@ -4,6 +4,14 @@ module Api
       class AdminController < Api::Admin::V1::ApplicationController
         include Api::Admin::V1::UserUtilities
 
+        # visualization_quantized keeps one heartbeat per pixel of a 400 by 100 canvas per day.
+        # Each axis keeps a margin of CANVAS_MARGIN_PX, leaving the plot sizes below.
+        CANVAS_MARGIN_PX = 2
+        CANVAS_PLOT_WIDTH_PX = 396
+        CANVAS_PLOT_HEIGHT_PX = 96
+        # Bounds how many heartbeats one month's query reads.
+        QUANTIZED_HEARTBEAT_LIMIT = 1_000_000
+
         skip_before_action :authorize_admin_api_key_scope!, only: :check
         require_admin_api_key_scope "users:read", only: %i[banned_users active_users audit_logs_counts]
         require_admin_api_key_scope "heartbeats:read", only: %i[visualization_quantized alt_candidates heartbeats_by_user_agent_segment]
@@ -44,12 +52,8 @@ module Api
 
           return render_error("invalid parameters") if year.nil? || month.nil? || month < 1 || month > 12
 
-          begin
-            start_epoch = Time.utc(year, month, 1).to_i
-            end_epoch = month == 12 ? Time.utc(year + 1, 1, 1).to_i : Time.utc(year, month + 1, 1).to_i
-          rescue Date::Error
-            return render_error("invalid date")
-          end
+          start_epoch = Time.utc(year, month, 1).to_i
+          end_epoch = month == 12 ? Time.utc(year + 1, 1, 1).to_i : Time.utc(year, month + 1, 1).to_i
 
           quantized_query = <<-SQL
             #{HeartbeatExclusion::INCLUDE_HIDDEN_COMMENT}
@@ -65,7 +69,7 @@ module Api
                 WHERE user_id = ?
                 AND deleted_at IS NULL
                 AND "time" >= ? AND "time" <= ?
-                LIMIT 1000000
+                LIMIT #{QUANTIZED_HEARTBEAT_LIMIT}
             ),
             daily_stats AS (
                 SELECT
@@ -77,9 +81,9 @@ module Api
             quantized_heartbeats AS (
                 SELECT
                     *,
-                    ROUND(2 + (("time" - extract(epoch from day_start)) / 86400) * (396)) as qx,
-                    ROUND(2 + (1 - CAST(lineno AS decimal) / max_lineno) * (96)) as qy_lineno,
-                    ROUND(2 + (1 - CAST(cursorpos AS decimal) / max_cursorpos) * (96)) as qy_cursorpos
+                    ROUND(#{CANVAS_MARGIN_PX} + (("time" - extract(epoch from day_start)) / 86400) * (#{CANVAS_PLOT_WIDTH_PX})) as qx,
+                    ROUND(#{CANVAS_MARGIN_PX} + (1 - CAST(lineno AS decimal) / max_lineno) * (#{CANVAS_PLOT_HEIGHT_PX})) as qy_lineno,
+                    ROUND(#{CANVAS_MARGIN_PX} + (1 - CAST(cursorpos AS decimal) / max_cursorpos) * (#{CANVAS_PLOT_HEIGHT_PX})) as qy_cursorpos
                 FROM daily_stats
             )
             SELECT "time", lineno, cursorpos, hidden
@@ -117,7 +121,7 @@ module Api
               FROM heartbeats
               WHERE user_id = ? AND deleted_at IS NULL AND time >= ? AND time <= ?
             )
-            SELECT day, SUM(LEAST(gap, 120)) as total_seconds
+            SELECT day, SUM(LEAST(gap, #{Heartbeat.heartbeat_timeout_duration.to_i})) as total_seconds
             FROM heartbeats_with_gaps
             WHERE gap IS NOT NULL
             GROUP BY day

@@ -36,6 +36,8 @@
     query: { continue: settingsSlackGithub.show.path() },
   });
 
+  const githubLinked = $derived(github.connected && Boolean(github.username));
+
   let unlinkGithubModalOpen = $state(false);
 </script>
 
@@ -143,9 +145,9 @@
   id="user_github_account"
   title="Connected GitHub Account"
   description="Connect GitHub to show project links in dashboards and leaderboards."
-  hasBody={Boolean(github.connected && github.username)}
+  hasBody={githubLinked}
 >
-  {#if github.connected && github.username}
+  {#if githubLinked}
     <div
       class="rounded-md border border-surface-200 bg-darker px-3 py-3 text-sm text-surface-content"
     >
@@ -157,7 +159,7 @@
   {/if}
 
   {#snippet footer()}
-    {#if github.connected && github.username}
+    {#if githubLinked}
       <Button href={sessions.githubNew.path()} native class="rounded-md"
         >Reconnect GitHub</Button
       >

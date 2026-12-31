@@ -10,7 +10,13 @@
   import IntervalSelect from "./IntervalSelect.svelte";
   import MultiSelect from "./MultiSelect.svelte";
   import GoalsProgressCard from "./GoalsProgressCard.svelte";
-  import type { ProgrammingGoalProgress } from "../../../types/index";
+  import type {
+    FilterableDashboardData,
+    ProgrammingGoalProgress,
+  } from "../../../types/index";
+
+  // Profiles pass only some of the fields.
+  type DashboardData = Partial<FilterableDashboardData>;
 
   let {
     data,
@@ -20,7 +26,7 @@
     showGoals = true,
     activityGraph,
   }: {
-    data: Record<string, any>;
+    data: DashboardData;
     programmingGoalsProgress?: ProgrammingGoalProgress[];
     onFiltersChange?: (search: string) => void;
     showFilters?: boolean;
@@ -34,16 +40,11 @@
     };
   } = $props();
 
-  const dict = (k: string) => (data[k] || {}) as Record<string, number>;
-  const langStats = $derived(dict("language_stats"));
-  const editorStats = $derived(dict("editor_stats"));
-  const osStats = $derived(dict("operating_system_stats"));
-  const projectEntries = $derived(
-    Object.entries(data.project_durations || {}) as [string, number][],
-  );
-  const weeklyStats = $derived(
-    (data.weekly_project_stats || {}) as Record<string, Record<string, number>>,
-  );
+  const langStats = $derived(data.language_stats || {});
+  const editorStats = $derived(data.editor_stats || {});
+  const osStats = $derived(data.operating_system_stats || {});
+  const projectEntries = $derived(Object.entries(data.project_durations || {}));
+  const weeklyStats = $derived(data.weekly_project_stats || {});
 
   const capitalize = (s: string) =>
     s ? s.charAt(0).toUpperCase() + s.slice(1) : "";
@@ -73,13 +74,47 @@
     { label: "Category", param: "category" },
   ] as const;
 
-  const STAT_KEYS = [
-    ["Top Project", "top_project", "singular_project", "None"],
-    ["Top Language", "top_language", "singular_language", "Unknown"],
-    ["Top OS", "top_operating_system", "singular_operating_system", "Unknown"],
-    ["Top Editor", "top_editor", "singular_editor", "Unknown"],
-    ["Top Category", "top_category", "singular_category", "Unknown"],
+  // singularKey is true when the filter selects exactly one value, so the top
+  // value is obvious.
+  const TOP_STATS = [
+    {
+      label: "Top Project",
+      key: "top_project",
+      singularKey: "singular_project",
+      fallback: "None",
+    },
+    {
+      label: "Top Language",
+      key: "top_language",
+      singularKey: "singular_language",
+      fallback: "Unknown",
+    },
+    {
+      label: "Top OS",
+      key: "top_operating_system",
+      singularKey: "singular_operating_system",
+      fallback: "Unknown",
+    },
+    {
+      label: "Top Editor",
+      key: "top_editor",
+      singularKey: "singular_editor",
+      fallback: "Unknown",
+    },
+    {
+      label: "Top Category",
+      key: "top_category",
+      singularKey: "singular_category",
+      fallback: "Unknown",
+    },
   ] as const;
+
+  function topStatValue({ key, fallback }: (typeof TOP_STATS)[number]) {
+    const value = data[key];
+    if (key !== "top_category") return value || fallback;
+    if (value === "ai coding") return "AI Coding";
+    return capitalize(value ?? "") || fallback;
+  }
 </script>
 
 <div class="flex w-full min-w-0 flex-col gap-6">
@@ -114,15 +149,11 @@
       value={secondsToDisplay(data.total_time)}
       highlight
     />
-    {#each STAT_KEYS as [label, valueKey, singularKey, fallback]}
+    {#each TOP_STATS as stat}
       <StatCard
-        {label}
-        value={(valueKey === "top_category" && data[valueKey] === "ai coding"
-          ? "AI Coding"
-          : valueKey === "top_category"
-            ? capitalize(data[valueKey])
-            : data[valueKey]) || fallback}
-        subtitle={data[singularKey] ? "obviously" : ""}
+        label={stat.label}
+        value={topStatValue(stat)}
+        subtitle={data[stat.singularKey] ? "obviously" : ""}
       />
     {/each}
   </div>

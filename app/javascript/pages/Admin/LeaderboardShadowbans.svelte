@@ -1,5 +1,6 @@
 <script lang="ts">
   import { router } from "@inertiajs/svelte";
+  import type { LayoutProps } from "../../types";
   import Button from "../../components/Button.svelte";
   import Modal from "../../components/Modal.svelte";
   import UserPicker, {
@@ -46,17 +47,26 @@
     return new Date(autoUnbanAt).toISOString();
   }
 
+  // The controller redirects back with an alert when it rejects a ban, so the
+  // visit itself succeeds either way.
+  function hasErrorFlash(layout: LayoutProps) {
+    return layout.nav.flash.some(
+      ({ class_name }) => class_name === "flash-message--error",
+    );
+  }
+
+  function clearBanForm() {
+    selectedUser = null;
+    reason = "";
+    autoUnbanAt = "";
+  }
+
   function submit() {
     if (!pending || submitting) return;
     submitting = true;
 
     const onFinish = () => {
       submitting = false;
-      if (pending?.kind === "ban") {
-        selectedUser = null;
-        reason = "";
-        autoUnbanAt = "";
-      }
       pending = null;
     };
 
@@ -68,7 +78,13 @@
           reason: trimmedReason,
           leaderboard_shadowban_expires_at: autoUnbanAtIso(),
         },
-        { onFinish },
+        {
+          onSuccess: (page) => {
+            if (!hasErrorFlash(page.props.layout as LayoutProps))
+              clearBanForm();
+          },
+          onFinish,
+        },
       );
     } else if (pending.kind === "unban") {
       router.delete(

@@ -1,4 +1,6 @@
 class FlavorText
+  LAUNCHED_AT = Time.parse("Sun Feb 16 03:21:30 2025 -0500")
+
   def self.same_user
     [
       "it u!",
@@ -163,8 +165,6 @@ class FlavorText
       "give it some time!",
       "it's time to tiempo!",
       "take your time... or we will!",
-      "have your time and eat it too!",
-      "give it some time!",
       "take a time, leave a time!",
       "the only thing that can't be bought!",
       "everyone always asks how i'm doing, not when i'm doing.",
@@ -186,8 +186,9 @@ class FlavorText
       "how did it get so late so soon?", # dr. seuss
       "You can have it all. Just not all at once.", # oprah i think?
       "from the #{%w[makers inventor].sample} of #{%w[clocks time hackatime].sample}",
-      "#{%w[est created inited].sample} <span id='init-time-ago'>#{Time.now.to_i - Time.parse("Sun Feb 16 03:21:30 2025 -0500").to_i}</span> seconds ago!<script>setInterval(()=>{document.getElementById('init-time-ago').innerHTML=parseInt(document.getElementById('init-time-ago').innerHTML)+1},1000)</script>".html_safe,
-      "uptime: <span id='uptime'>#{Time.now.to_i - Rails.application.config.server_start_time.to_i}</span> seconds!<script>setInterval(()=>{document.getElementById('uptime').innerHTML=parseInt(document.getElementById('uptime').innerHTML)+1},1000)</script>".html_safe,
+      # SignedIn.svelte counts up any data-ticking-seconds element once a second.
+      "#{%w[est created inited].sample} <span data-ticking-seconds>#{Time.now.to_i - LAUNCHED_AT.to_i}</span> seconds ago!".html_safe,
+      "uptime: <span data-ticking-seconds>#{Time.now.to_i - Rails.application.config.server_start_time.to_i}</span> seconds!".html_safe,
       "It takes a long time to build something good: <a href='https://github.com/hackclub/hackatime#readme' target='_blank'><img src='https://hackatime-badge.hackclub.com/U0C7B14Q3/harbor'></a>".html_safe,
       "If you're seeing this, the page is currently <a href='https://uptime.hackclub.com/status/hackatime' target='_blank'><img src='https://uptime.hackclub.com/api/badge/4/status'></a>".html_safe,
       "time is money!",
@@ -219,6 +220,7 @@ class FlavorText
     r << "in the nick of time!" if %w[nick nicholas nickolas].include?(user.display_name)
     r << "just-in time!" if %w[justin justine].include?(user.display_name)
 
+    # perform_now reads the hourly cached count and only recalculates when it has expired.
     minutes_logged = Cache::MinutesLoggedJob.perform_now
     r << "in the past hour, #{minutes_logged} minutes have passed" if minutes_logged > 0
 

@@ -40,53 +40,61 @@
   } = $props();
   const action =
     "w-full inline-flex cursor-pointer items-center justify-center gap-2 px-4 py-2 text-on-primary font-medium rounded transition-colors duration-200 hover:opacity-90";
+  const confirmSubmit = (message: string) => (e: SubmitEvent) => {
+    if (!confirm(message)) e.preventDefault();
+  };
+  const statusTone = (good: boolean) =>
+    good
+      ? "bg-green/20 text-green border-green/30"
+      : "bg-yellow/20 text-yellow border-yellow/30";
 </script>
+
+{#snippet cardHeader(icon: string, title: string)}
+  <div class="mb-6 flex items-center gap-3">
+    <div class="rounded bg-primary/10 p-2">
+      <PageIcon name={icon} class="h-6 w-6 text-primary" />
+    </div>
+    <h2 class="text-xl font-semibold text-surface-content">{title}</h2>
+  </div>
+{/snippet}
 
 <svelte:head><title>{application.name} · Admin | Hackatime</title></svelte:head>
 <div class="max-w-4xl mx-auto p-6 space-y-6">
   <header class="text-center mb-8">
     <h1 class="text-4xl font-bold text-surface-content mb-2">
       {application.name}
-      {#if application.verified}<span
-          class="inline-flex items-center gap-1 px-3 py-1 bg-green/20 text-green border border-green/30 rounded text-sm ml-2 align-middle"
-          ><PageIcon name="check" class="w-4 h-4" /> Verified</span
-        >{:else}<span
-          class="inline-flex items-center gap-1 px-3 py-1 bg-yellow/20 text-yellow border border-yellow/30 rounded text-sm ml-2 align-middle"
-          ><PageIcon name="warning" class="w-4 h-4" /> Unverified</span
-        >{/if}
+      <span
+        class="inline-flex items-center gap-1 px-3 py-1 border rounded text-sm ml-2 align-middle {statusTone(
+          application.verified,
+        )}"
+      >
+        <PageIcon
+          name={application.verified ? "check" : "warning"}
+          class="w-4 h-4"
+        />
+        {application.verified ? "Verified" : "Unverified"}
+      </span>
     </h1>
     <p class="text-secondary text-lg">Admin view of OAuth application</p>
   </header>
   <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
     <div class="lg:col-span-2 space-y-6">
       <section class="border border-primary rounded-xl p-6 bg-dark">
-        <div class="mb-6 flex items-center gap-3">
-          <div class="rounded bg-primary/10 p-2">
-            <PageIcon name="user" class="h-6 w-6 text-primary" />
-          </div>
-          <h2 class="text-xl font-semibold text-surface-content">
-            Owner Information
-          </h2>
-        </div>
-        {#if application.owner}<div
-            class="flex items-center gap-2 p-4 bg-darkless rounded-lg"
-          >
+        {@render cardHeader("user", "Owner Information")}
+        {#if application.owner}
+          <div class="flex items-center gap-2 p-4 bg-darkless rounded-lg">
             <AdminUserMention user={application.owner} />
-          </div>{:else}<div
+          </div>
+        {:else}
+          <div
             class="p-4 bg-yellow/10 border border-yellow/30 rounded-lg text-yellow"
           >
             This application has no owner assigned.
-          </div>{/if}
+          </div>
+        {/if}
       </section>
       <section class="border border-primary rounded-xl p-6 bg-dark">
-        <div class="mb-6 flex items-center gap-3">
-          <div class="rounded bg-primary/10 p-2">
-            <PageIcon name="key" class="h-6 w-6 text-primary" />
-          </div>
-          <h2 class="text-xl font-semibold text-surface-content">
-            Application Details
-          </h2>
-        </div>
+        {@render cardHeader("key", "Application Details")}
         <div class="space-y-5">
           <DetailField label="Application ID" variant="secondary">
             <code
@@ -95,40 +103,55 @@
             >
           </DetailField>
           <DetailField label="Scopes" variant="secondary">
-            {#if application.scopes.length}<div class="flex flex-wrap gap-2">
-                {#each application.scopes as scope}<span
+            {#if application.scopes.length}
+              <div class="flex flex-wrap gap-2">
+                {#each application.scopes as scope}
+                  <span
                     class="px-2 py-1 bg-primary/20 text-primary border border-primary/30 rounded text-sm font-mono"
-                    >{scope}</span
-                  >{/each}
-              </div>{:else}<span class="text-secondary italic text-sm"
+                  >
+                    {scope}
+                  </span>
+                {/each}
+              </div>
+            {:else}
+              <span class="text-secondary italic text-sm"
                 >No scopes defined</span
-              >{/if}
+              >
+            {/if}
           </DetailField>
-          {#if secret}<DetailField label="Client Secret" variant="secondary">
+          {#if secret}
+            <DetailField label="Client Secret" variant="secondary">
               <CopyableCode value={secret} />
               <p class="mt-2 text-xs text-green">
                 ✓ New secret generated! Copy it now - it won't be shown again.
               </p>
-            </DetailField>{/if}
+            </DetailField>
+          {/if}
           <DetailField label="Confidential" variant="secondary">
             <span
-              class={`inline-flex items-center gap-1.5 rounded border px-2 py-1 text-sm ${application.confidential ? "border-green/30 bg-green/20 text-green" : "border-yellow/30 bg-yellow/20 text-yellow"}`}
-              ><PageIcon
+              class="inline-flex items-center gap-1.5 rounded border px-2 py-1 text-sm {statusTone(
+                application.confidential,
+              )}"
+            >
+              <PageIcon
                 name={application.confidential ? "check" : "warning"}
                 class="h-4 w-4"
               />
               {application.confidential
                 ? "Yes - Confidential"
-                : "No - Public Client"}</span
-            >
+                : "No - Public Client"}
+            </span>
           </DetailField>
           <DetailField label="Login Redirect" variant="secondary">
             <span
-              class={`inline-flex items-center gap-1.5 rounded border px-2 py-1 text-sm ${application.redirect_to_hca_login ? "border-green/30 bg-green/20 text-green" : "border-yellow/30 bg-yellow/20 text-yellow"}`}
-              >{application.redirect_to_hca_login
-                ? "Hack Club Auth"
-                : "Hackatime sign in"}</span
+              class="inline-flex items-center gap-1.5 rounded border px-2 py-1 text-sm {statusTone(
+                application.redirect_to_hca_login,
+              )}"
             >
+              {application.redirect_to_hca_login
+                ? "Hack Club Auth"
+                : "Hackatime sign in"}
+            </span>
           </DetailField>
           <DetailField label="Created" variant="secondary">
             <span class="text-surface-content">{application.created_at}</span>
@@ -136,14 +159,7 @@
         </div>
       </section>
       <section class="border border-primary rounded-xl p-6 bg-dark">
-        <div class="mb-6 flex items-center gap-3">
-          <div class="rounded bg-primary/10 p-2">
-            <PageIcon name="key" class="h-6 w-6 text-primary" />
-          </div>
-          <h2 class="text-xl font-semibold text-surface-content">
-            Issued API Keys
-          </h2>
-        </div>
+        {@render cardHeader("key", "Issued API Keys")}
         <p class="mb-5 text-sm text-secondary">
           Keys this app got from the API key endpoint. Each one belongs to one
           user and works like their own key.
@@ -160,30 +176,29 @@
             >
           </DetailField>
           <DetailField label="Last used" variant="secondary">
-            {#if api_keys.last_used_at}<span class="text-surface-content"
-                >{api_keys.last_used_at}</span
-              >{:else}<span class="text-secondary italic text-sm">Never</span
-              >{/if}
+            {#if api_keys.last_used_at}
+              <span class="text-surface-content">{api_keys.last_used_at}</span>
+            {:else}
+              <span class="text-secondary italic text-sm">Never</span>
+            {/if}
           </DetailField>
         </div>
       </section>
       <section class="border border-primary rounded-xl p-6 bg-dark">
-        <div class="mb-6 flex items-center gap-3">
-          <div class="rounded bg-primary/10 p-2">
-            <PageIcon name="link" class="h-6 w-6 text-primary" />
-          </div>
-          <h2 class="text-xl font-semibold text-surface-content">
-            Callback URLs
-          </h2>
-        </div>
-        {#if application.redirect_uris.length}<div class="space-y-3">
-            {#each application.redirect_uris as uri}<code
+        {@render cardHeader("link", "Callback URLs")}
+        {#if application.redirect_uris.length}
+          <div class="space-y-3">
+            {#each application.redirect_uris as uri}
+              <code
                 class="block p-3 bg-darkless border border-darkless rounded text-surface-content font-mono text-sm break-all"
-                >{uri}</code
-              >{/each}
-          </div>{:else}<p class="text-secondary italic">
-            No callback URLs defined
-          </p>{/if}
+              >
+                {uri}
+              </code>
+            {/each}
+          </div>
+        {:else}
+          <p class="text-secondary italic">No callback URLs defined</p>
+        {/if}
       </section>
     </div>
     <aside class="space-y-3 border border-primary rounded-xl p-6 bg-dark h-fit">
@@ -195,67 +210,69 @@
           id: application.id,
         })}
         method="post"
-        ><Button
+      >
+        <Button
           unstyled
           type="submit"
           class={`${action} ${application.verified ? "bg-yellow" : "bg-green"}`}
-          ><PageIcon
+        >
+          <PageIcon
             name={application.verified ? "warning" : "check"}
             class="h-5 w-5"
           />
-          {application.verified
-            ? "Remove Verification"
-            : "Verify Application"}</Button
-        ></Form
-      >
+          {application.verified ? "Remove Verification" : "Verify Application"}
+        </Button>
+      </Form>
       <Form
         action={adminOauthApplications.rotateSecret.path({
           id: application.id,
         })}
         method="post"
-        onsubmit={(e: SubmitEvent) => {
-          if (
-            !confirm(
-              "Are you sure? This will invalidate the current client secret. Any integrations using the old secret will stop working.",
-            )
-          )
-            e.preventDefault();
-        }}
-        ><Button unstyled type="submit" class={`${action} bg-yellow`}
-          ><PageIcon name="rotate" class="h-5 w-5" /> Rotate Secret</Button
-        ></Form
-      >{#if api_keys.issued > 0}<Form
+        onsubmit={confirmSubmit(
+          "Are you sure? This will invalidate the current client secret. Any integrations using the old secret will stop working.",
+        )}
+      >
+        <Button unstyled type="submit" class={`${action} bg-yellow`}>
+          <PageIcon name="rotate" class="h-5 w-5" /> Rotate Secret
+        </Button>
+      </Form>
+      {#if api_keys.issued > 0}
+        <Form
           action={adminOauthApplications.revokeApiKeys.path({
             id: application.id,
           })}
           method="post"
-          onsubmit={(e: SubmitEvent) => {
-            if (
-              !confirm(
-                `Revoke all ${api_keys.issued} API keys this app was issued? Anything using them, including editors set up through the app, will stop working.`,
-              )
-            )
-              e.preventDefault();
-          }}
-          ><Button unstyled type="submit" class={`${action} bg-red`}
-            ><PageIcon name="key" class="h-5 w-5" /> Revoke API Keys</Button
-          ></Form
-        >{/if}
+          onsubmit={confirmSubmit(
+            `Revoke all ${api_keys.issued} API keys this app was issued? Anything using them, including editors set up through the app, will stop working.`,
+          )}
+        >
+          <Button unstyled type="submit" class={`${action} bg-red`}>
+            <PageIcon name="key" class="h-5 w-5" /> Revoke API Keys
+          </Button>
+        </Form>
+      {/if}
       <Button
         unstyled
         href={adminOauthApplications.edit.path({ id: application.id })}
         class={`${action} bg-primary`}
-        ><PageIcon name="edit" class="h-5 w-5" /> Edit Application</Button
-      >{#if application.owned_by_current_user}<Button
+      >
+        <PageIcon name="edit" class="h-5 w-5" /> Edit Application
+      </Button>
+      {#if application.owned_by_current_user}
+        <Button
           unstyled
           href={doorkeeperApplications.show.path({ id: application.id })}
           class="inline-flex w-full items-center justify-center gap-2 rounded border border-primary px-4 py-2 font-medium text-primary transition-colors duration-200 hover:bg-primary/10"
-          ><PageIcon name="eye" class="h-5 w-5" /> View as Owner</Button
-        >{/if}<Link
+        >
+          <PageIcon name="eye" class="h-5 w-5" /> View as Owner
+        </Button>
+      {/if}
+      <Link
         href={adminOauthApplications.index.path()}
         class="inline-flex w-full items-center justify-center gap-2 rounded border border-darkless px-4 py-2 font-medium text-surface-content transition-colors duration-200 hover:bg-darkless"
-        ><PageIcon name="arrow-left" class="h-5 w-5" /> Back to All Applications</Link
       >
+        <PageIcon name="arrow-left" class="h-5 w-5" /> Back to All Applications
+      </Link>
     </aside>
   </div>
 </div>

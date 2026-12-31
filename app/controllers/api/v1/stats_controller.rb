@@ -1,5 +1,10 @@
 class Api::V1::StatsController < ApplicationController
   USER_LOOKUP_ACTIONS = [ :user_stats, :user_spans, :user_projects, :user_project, :user_projects_details ].freeze
+  # Boundary-aware totals leave these out because they are not time spent writing code.
+  NON_CODING_CATEGORIES = [ "browsing", "meeting", "communicating" ].freeze
+  AI_CODING_CATEGORY = "ai coding"
+  # Unlike duration_seconds, which counts a longer gap as this much, a longer gap counts as nothing here.
+  UNIQUE_SECONDS_MAX_GAP = 2.minutes
 
   before_action -> { authenticate_admin_api_key!(scope: "users:read") }, only: [ :show ], unless: -> { Rails.env.development? }
   before_action :set_user, only: USER_LOOKUP_ACTIONS
@@ -21,8 +26,11 @@ class Api::V1::StatsController < ApplicationController
     end
 
     if params[:user_email].present?
-      user_id = EmailAddress.find_by(email: params[:user_email])&.user_id || find_by_email(params[:user_email])
-      return render_not_found_json("User not found") unless user_id.present?
+      user_id = EmailAddress.find_by(email: params[:user_email])&.user_id
+      if user_id.nil? && (slack_uid = slack_uid_for_email(params[:user_email]))
+        user_id = User.find_by(slack_uid: slack_uid)&.id
+      end
+      return render_not_found_json("User not found") unless user_id
       query = query.where(user_id: user_id)
     end
 
@@ -38,61 +46,18 @@ class Api::V1::StatsController < ApplicationController
 
     # /api/v1/users/current/stats?filter_by_project=harbor,high-seas
     filter_by_projects = params[:filter_by_project].presence&.split(",")
-    filter_by_categories = params[:filter_by_category].presence&.split(",")&.compact_blank&.map { Heartbeat.normalize_category(it) }
-    scope = filter_by_projects ? @user.heartbeats.where(project: filter_by_projects) : nil
+    # test_param=true selects the strict mode of the former TestWakatimeService: boundary-aware
+    # totals over valid timestamps only, without NON_CODING_CATEGORIES. It stays opt-in so that
+    # its rules can change without moving other callers' totals.
+    strict_mode = params[:test_param] == "true"
+    total_seconds_only = params[:total_seconds] == "true"
 
-    enabled_features = params[:features]&.split(",")&.map(&:to_sym) || %i[languages]
-
-    service_params = {
-      user: @user,
-      specific_filters: enabled_features,
-      allow_cache: false,
-      limit: params[:limit].to_i,
-      start_date: start_date,
-      end_date: end_date
-    }
-    service_params[:scope] = scope if scope
-
-    no_ai_coding = params[:no_ai_coding] == "true"
-
-    if params[:test_param] == "true"
-      service_params[:boundary_aware] = true # always and i mean always use boundary aware in test mode
-      service_params[:valid_timestamps_only] = true
-      excluded = [ "browsing", "meeting", "communicating" ]
-      excluded << "ai coding" if no_ai_coding
-      service_params[:exclude_categories] = excluded
-
-      if params[:total_seconds] == "true"
-        return render json: { total_seconds: WakatimeService.new(**service_params).generate_summary[:total_seconds] }
-      end
-
-      summary = WakatimeService.new(**service_params).generate_summary
-    else
-      if params[:total_seconds] == "true"
-        query = Heartbeat.where(user_id: @user.id).where("time >= ? AND time < ?", start_date.to_f, end_date.to_f)
-        query = query.where(project: filter_by_projects) if filter_by_projects
-        query = query.where(category: filter_by_categories) if filter_by_categories
-
-        total_seconds = if params[:boundary_aware] == "true"
-          excluded = [ "browsing", "meeting", "communicating" ]
-          excluded << "ai coding" if no_ai_coding
-          Heartbeat.duration_seconds_boundary_aware(
-            query,
-            start_date.to_f,
-            end_date.to_f,
-            excluded_categories: excluded
-          ) || 0
-        else
-          query = query.where.not(category: "ai coding") if no_ai_coding
-          query.duration_seconds || 0
-        end
-
-        return render json: { total_seconds: total_seconds }
-      end
-
-      service_params[:exclude_categories] = [ "ai coding" ] if no_ai_coding
-      summary = WakatimeService.new(**service_params).generate_summary
+    if total_seconds_only && !strict_mode
+      return render json: { total_seconds: plain_total_seconds(start_date, end_date, filter_by_projects) }
     end
+
+    summary = WakatimeService.new(**summary_params(start_date, end_date, filter_by_projects, strict_mode:)).generate_summary
+    return render json: { total_seconds: summary[:total_seconds] } if total_seconds_only
 
     if params[:features]&.include?("projects") && params[:filter_by_project].present?
       heartbeats = @user.heartbeats.coding_only.with_valid_timestamps
@@ -183,7 +148,8 @@ class Api::V1::StatsController < ApplicationController
     render_forbidden("user has disabled public stats")
   end
 
-  def find_by_email(email)
+  def slack_uid_for_email(email)
+    # The key holds a Slack ID despite its name; renaming it would drop the cached lookups.
     cache_key = "user_id_by_email/#{email}"
     slack_id = Rails.cache.fetch(cache_key, expires_in: 1.week) do
       response = HTTP.auth("Bearer #{ENV["SLACK_USER_OAUTH_TOKEN"]}")
@@ -197,6 +163,46 @@ class Api::V1::StatsController < ApplicationController
     slack_id
   end
 
+  def summary_params(start_date, end_date, filter_by_projects, strict_mode:)
+    service_params = {
+      user: @user,
+      specific_filters: params[:features]&.split(",")&.map(&:to_sym) || %i[languages],
+      allow_cache: false,
+      limit: params[:limit].to_i,
+      start_date: start_date,
+      end_date: end_date
+    }
+    service_params[:scope] = @user.heartbeats.where(project: filter_by_projects) if filter_by_projects
+
+    if strict_mode
+      service_params.merge!(boundary_aware: true, valid_timestamps_only: true, exclude_categories: strict_excluded_categories)
+    elsif no_ai_coding?
+      service_params[:exclude_categories] = [ AI_CODING_CATEGORY ]
+    end
+    service_params
+  end
+
+  # Only this path honours filter_by_category and boundary_aware.
+  def plain_total_seconds(start_date, end_date, filter_by_projects)
+    filter_by_categories = params[:filter_by_category].presence&.split(",")&.compact_blank&.map { Heartbeat.normalize_category(it) }
+    query = Heartbeat.where(user_id: @user.id).where("time >= ? AND time < ?", start_date.to_f, end_date.to_f)
+    query = query.where(project: filter_by_projects) if filter_by_projects
+    query = query.where(category: filter_by_categories) if filter_by_categories
+
+    if params[:boundary_aware] == "true"
+      Heartbeat.duration_seconds_boundary_aware(query, start_date.to_f, end_date.to_f, excluded_categories: strict_excluded_categories) || 0
+    else
+      query = query.where.not(category: AI_CODING_CATEGORY) if no_ai_coding?
+      query.duration_seconds || 0
+    end
+  end
+
+  def strict_excluded_categories
+    no_ai_coding? ? [ *NON_CODING_CATEGORIES, AI_CODING_CATEGORY ] : NON_CODING_CATEGORIES
+  end
+
+  def no_ai_coding? = params[:no_ai_coding] == "true"
+
   def project_stats_query(include_archived: false)
     @project_stats_queries ||= {}
     @project_stats_queries[include_archived] ||= ProjectStatsQuery.new(user: @user, params: params, include_archived: include_archived)
@@ -209,7 +215,7 @@ class Api::V1::StatsController < ApplicationController
     total_seconds = 0
     timestamps.each_cons(2) do |prev_time, curr_time|
       gap = curr_time - prev_time
-      total_seconds += gap if gap > 0 && gap <= 2.minutes
+      total_seconds += gap if gap > 0 && gap <= UNIQUE_SECONDS_MAX_GAP
     end
     total_seconds.to_i
   end

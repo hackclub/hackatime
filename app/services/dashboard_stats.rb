@@ -1,6 +1,5 @@
 class DashboardStats
   FILTER_OPTIONS_CACHE_VERSION = "v2".freeze
-  WEEKLY_PROJECT_DIMENSION = "weekly_project".freeze
   FILTERS = %i[project language operating_system editor category].freeze
 
   attr_reader :user, :params
@@ -16,7 +15,9 @@ class DashboardStats
     interval = params[:interval]
     return build_filterable_dashboard_data(interval) if rollup_eligible?
 
-    key = [ "attributed_dashboard_v1", user, user.heartbeat_cache_version, archived_project_names ] + FILTERS.map { |field| params[field] } + [ interval.to_s, params[:from], params[:to] ]
+    key = [ "attributed_dashboard_v1", user, user.heartbeat_cache_version, archived_project_names ]
+    key += FILTERS.map { |field| params[field] }
+    key += [ interval.to_s, params[:from], params[:to] ]
     Rails.cache.fetch(key, expires_in: 5.minutes) { build_filterable_dashboard_data(interval) }
   end
 
@@ -34,17 +35,19 @@ class DashboardStats
     live_today_stats_data
   end
 
-  # ---- Building blocks ----------------------------------------------------
-  # Public so tests (and ProfileStatsService) can inspect/override.
+  # True when the unfiltered dashboard can be served from rollups without heartbeat queries.
+  def rollup_ready? = rollup_eligible? && rollups_available? && rollup_total_row.present?
+
+  private
 
   def build_filterable_dashboard_data(interval)
     archived = archived_project_names
-    raw_filter_options = raw_filter_options(archived: archived)
-    result = rollup_result(raw_filter_options, archived) || query_result(raw_filter_options, archived)
+    filter_options = raw_filter_options
+    result = rollup_result(filter_options, archived) || query_result(filter_options, archived)
     result[:selected_interval] = interval.to_s
     result[:selected_from] = params[:from].to_s
     result[:selected_to] = params[:to].to_s
-    result[:coding_time_average] = coding_time_average(result[:total_time], interval, filter_options: raw_filter_options)
+    result[:coding_time_average] = coding_time_average(result[:total_time], interval, filter_options: filter_options)
     FILTERS.each { |field| result["selected_#{field}"] = params[field]&.split(",") || [] }
     result
   end
@@ -102,12 +105,12 @@ class DashboardStats
   end
 
   def first_dashboard_heartbeat_date(filter_options: nil)
-    filter_options ||= raw_filter_options(archived: archived_project_names)
+    filter_options ||= raw_filter_options
     timestamp = filtered_dashboard_heartbeats(filter_options).with_valid_timestamps.minimum(:time)
     Time.zone.at(timestamp).to_date if timestamp
   end
 
-  def raw_filter_options(archived: [])
+  def raw_filter_options
     (rollup_eligible? && rollup_filter_options) || live_raw_filter_options
   end
 
@@ -156,16 +159,13 @@ class DashboardStats
   end
 
   def filtered_dashboard_heartbeats(filter_options, result: nil, scope: dashboard_heartbeats)
-    helpers = ApplicationController.helpers
-
     FILTERS.each_with_object(scope) do |field, heartbeats|
       next unless params[field].present?
 
       selected = params[field].split(",")
       values = case field
-      when :operating_system then filter_options.fetch(field, []).select { |value| selected.include?(helpers.display_os_name(value)) }
-      when :editor then filter_options.fetch(field, []).select { |value| selected.include?(helpers.display_editor_name(value)) }
-      when :language then filter_options.fetch(field, []).select { |value| selected.include?(value.categorize_language) }
+      when :language, :editor, :operating_system
+        filter_options.fetch(field, []).select { |value| selected.include?(filter_display_value(field, value)) }
       else selected
       end
       heartbeats.where!(field => values)
@@ -185,18 +185,22 @@ class DashboardStats
   end
 
   def filter_options_result(raw_filter_options, archived)
-    h = ApplicationController.helpers
     FILTERS.each_with_object({}) do |field, result|
       options = raw_filter_options.fetch(field, [])
       options = options.reject { |name| archived.include?(name) || ProjectNameUtils.broken?(name) } if field == :project
-      result[field] = options.map { |value|
-        case field
-        when :language then value.categorize_language
-        when :editor then h.display_editor_name(value)
-        when :operating_system then h.display_os_name(value)
-        else value
-        end
-      }.uniq
+      result[field] = options.map { |value| filter_display_value(field, value) }.uniq
+    end
+  end
+
+  # The label a raw value has in the filter dropdowns, which is also what a
+  # selected filter param holds.
+  def filter_display_value(field, value)
+    helpers = ApplicationController.helpers
+    case field
+    when :language then value.categorize_language
+    when :editor then helpers.display_editor_name(value)
+    when :operating_system then helpers.display_os_name(value)
+    else value
     end
   end
 
@@ -216,7 +220,7 @@ class DashboardStats
       grouped_durations: FILTERS.index_with { |field|
         rollup_rows_by_dimension.fetch(field.to_s, []).to_h { |row| [ row.bucket, row.total_seconds ] }
       },
-      weekly_project_stats: rollup_weekly_project_stats(rollup_rows_by_dimension.fetch(WEEKLY_PROJECT_DIMENSION, [])),
+      weekly_project_stats: rollup_weekly_project_stats(rollup_rows_by_dimension.fetch(DashboardData::Snapshots::WEEKLY_PROJECT_DIMENSION, [])),
       coding_rhythm: aggregate_rollup_coding_rhythm
     }
   end
@@ -244,12 +248,12 @@ class DashboardStats
   def rollup_time_fingerprint(timestamp) = timestamp.nil? ? nil : (timestamp * 1_000_000).round
   def today_date = Time.use_zone(user.timezone) { Date.current.iso8601 }
   def activity_graph_date_range(timezone) = DashboardData::Snapshots.activity_graph_date_range(timezone)
-  def grouped_durations_snapshot(scope) = DashboardData::Snapshots.grouped_durations_snapshot(scope)
-  def project_grouped_durations(scope) = DashboardData::Snapshots.project_grouped_durations(scope)
-  def weekly_project_stats(scope, _timezone = user.timezone) = DashboardData::Snapshots.weekly_project_stats(user: user, scope: scope)
   def week_ranges = DashboardData::Snapshots.week_ranges(user.timezone)
   def today_stats_snapshot(scope) = DashboardData::Snapshots.today_stats_snapshot(user: user, scope: scope)
 
+  # Rollup payloads are JSON written by DashboardRollupRefreshJob. One written
+  # for another timezone or day, or in an older shape, counts as missing: the
+  # caller computes the value live and schedules a refresh.
   def aggregate_rollup_coding_rhythm
     row = rollup_fragment_row(DashboardRollup::CODING_RHYTHM_DIMENSION)
     payload = row&.payload

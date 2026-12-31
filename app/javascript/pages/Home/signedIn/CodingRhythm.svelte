@@ -1,7 +1,7 @@
 <script lang="ts">
   import { fade } from "svelte/transition";
-  import { Spring } from "svelte/motion";
   import { secondsToDisplay } from "./utils";
+  import { ChartTooltip } from "./chartTooltip.svelte";
 
   let {
     data,
@@ -21,6 +21,10 @@
     "Saturday",
     "Sunday",
   ];
+  // Heatmap geometry in SVG units. The grid starts LEFT units in to leave
+  // room for day names and TOP units down for hour labels. Each cell is CELL
+  // units square and cells are STEP units apart, so 24 hours fit the 600
+  // unit wide viewBox and 7 days fit its 184 unit height.
   const LEFT = 64;
   const TOP = 26;
   const CELL = 17;
@@ -60,6 +64,8 @@
   const maxSeconds = $derived(
     Math.max(...slots.map((slot) => slot.seconds), 0),
   );
+  // The darkest shade starts at the 90th percentile of active slots, so one
+  // unusually long session does not make every other slot look pale.
   const intensityCeiling = $derived.by(() => {
     const positiveSeconds = slots
       .map((slot) => slot.seconds)
@@ -71,15 +77,7 @@
     );
   });
 
-  let tooltip = $state<{
-    slot: string;
-    label: string;
-    x: number;
-    y: number;
-  } | null>(null);
-  let hideTimer: ReturnType<typeof setTimeout> | undefined;
-  const tooltipX = new Spring<number | null>(null);
-  const tooltipY = new Spring<number | null>(null);
+  const tooltip = new ChartTooltip<{ slot: string; label: string }>();
 
   function hourLabel(hour: number) {
     if (hour === 0) return "12 AM";
@@ -94,6 +92,7 @@
   function intensityClass(seconds: number) {
     if (seconds === 0 || intensityCeiling === 0) return "fill-surface-200/35";
     const ratio = Math.min(seconds / intensityCeiling, 1);
+    // Squaring keeps light activity faint so the busiest hours stand out.
     const index = Math.round(
       Math.pow(ratio, 2) * (INTENSITY_CLASSES.length - 1),
     );
@@ -104,28 +103,26 @@
     slot: (typeof slots)[number],
     event: PointerEvent | FocusEvent,
   ) {
-    if (hideTimer) clearTimeout(hideTimer);
     const target = event.currentTarget as SVGRectElement;
     const bounds = target.getBoundingClientRect();
     const pointer = event instanceof PointerEvent;
     const slotKey = `${slot.weekday}-${slot.hour}`;
-    const instant = tooltip === null || tooltip.slot !== slotKey;
-    tooltip = {
+    // Unlike the other charts, jump to each new cell so the tooltip never
+    // trails behind the pointer across the small cells of the grid.
+    const enteredNewCell = tooltip.data?.slot !== slotKey;
+    tooltip.show({
       slot: slotKey,
       label: slotLabel(slot.day, slot.hour, slot.seconds),
-      x: pointer ? event.clientX + 10 : bounds.left + bounds.width / 2,
-      y: pointer ? event.clientY + 10 : bounds.bottom + 8,
-    };
-    tooltipX.set(tooltip.x, { instant });
-    tooltipY.set(tooltip.y, { instant });
+    });
+    tooltip.moveTo(
+      pointer ? event.clientX + 10 : bounds.left + bounds.width / 2,
+      pointer ? event.clientY + 10 : bounds.bottom + 8,
+      enteredNewCell,
+    );
   }
 
   function hideTooltip() {
-    hideTimer = setTimeout(() => {
-      tooltip = null;
-      tooltipX.set(null, { instant: true });
-      tooltipY.set(null, { instant: true });
-    });
+    tooltip.hide();
   }
 </script>
 
@@ -188,14 +185,14 @@
   </div>
 </section>
 
-{#if tooltip}
+{#if tooltip.data}
   <div
     role="tooltip"
     class="pointer-events-none fixed z-[1000] rounded-md border border-surface-200 bg-dark/95 px-2.5 py-1.5 text-sm text-surface-content shadow-lg backdrop-blur-sm"
-    style:left={`${tooltipX.current ?? tooltip.x}px`}
-    style:top={`${tooltipY.current ?? tooltip.y}px`}
+    style:left={`${tooltip.x.current}px`}
+    style:top={`${tooltip.y.current}px`}
     transition:fade={{ duration: 100 }}
   >
-    {tooltip.label}
+    {tooltip.data.label}
   </div>
 {/if}

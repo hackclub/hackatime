@@ -1,4 +1,6 @@
 class SessionsController < ApplicationController
+  MISSING_EMAIL_ALERT = "Please enter an email address."
+
   def hca_new
     session[:return_data] = build_return_data(params[:continue]) if params[:continue].present?
     Rails.logger.info("Sessions return data: #{session[:return_data]}")
@@ -24,9 +26,12 @@ class SessionsController < ApplicationController
     redirect_uri = url_for(action: :hca_create, only_path: false)
     return link_hca_identity(redirect_uri) if linking_hca_identity?
 
-    @user = User.from_hca_token(params[:code], redirect_uri, client_ip)
+    @user = User.from_hca_code(params[:code], redirect_uri, client_ip)
 
     if @user&.persisted?
+      # hca_new saved the destination in the session, so it must outlive the
+      # reset that prevents session fixation. Only HCA creates accounts, so
+      # only HCA sends new ones to setup, and its accounts are always linked.
       preserved_return_data = session[:return_data]
       reset_session
       session[:user_id] = @user.id
@@ -76,24 +81,18 @@ class SessionsController < ApplicationController
       return redirect_to(root_path, alert: "Failed to authenticate with Slack")
     end
 
-    @user = User.from_slack_token(params[:code], redirect_uri, client_ip)
+    @user = User.from_slack_code(params[:code], redirect_uri, client_ip)
 
     if @user&.persisted?
-      reset_session
-      session[:user_id] = @user.id
-      session[:hca_link_prompt] = true if @user.hca_id.nil?
-      notice = "Successfully signed in with Slack! Welcome!"
-
+      start_legacy_session(@user)
+      # Slack carries the destination in the OAuth state, not the session.
       continue_url = safe_return_url(slack_state&.dig("continue").presence)
 
+      # Sign-in from a popup (added for Athena Awards) closes it instead.
       if slack_state&.dig("close_window")
         redirect_to close_window_path
-      elsif @user.hca_id.nil?
-        redirect_to hca_link_prompt_path(continue: continue_url), notice: notice
-      elsif continue_url.present?
-        redirect_to continue_url, notice: notice # codeql[rb/url-redirection]
       else
-        redirect_to root_path, notice: notice
+        redirect_after_legacy_sign_in(@user, continue_url, notice: "Successfully signed in with Slack! Welcome!")
       end
     else
       report_message("Failed to create/update user from Slack data")
@@ -126,7 +125,7 @@ class SessionsController < ApplicationController
       return redirect_to(my_settings_path, alert: "This GitHub linking attempt is no longer valid. Please try connecting GitHub again.")
     end
 
-    @user = User.from_github_token(params[:code], redirect_uri, current_user)
+    @user = User.from_github_code(params[:code], redirect_uri, current_user)
 
     if @user&.persisted?
       redirect_to my_settings_path, notice: "Successfully linked GitHub account!"
@@ -145,7 +144,10 @@ class SessionsController < ApplicationController
   end
 
   def email
-    email = params[:email].downcase
+    email = params[:email].to_s.downcase
+    redirect_path = params[:redirect_to] == "signin" ? signin_path(sign_in_email: true) : root_path(sign_in_email: true)
+    return redirect_to(redirect_path, alert: MISSING_EMAIL_ALERT) if email.blank?
+
     continue_param = params[:continue]
 
     if Rails.env.production?
@@ -156,22 +158,22 @@ class SessionsController < ApplicationController
     end
 
     # The same answer whether or not the email has an account, so it can't be used to look emails up.
-    redirect_path = params[:redirect_to] == "signin" ? signin_path(sign_in_email: true) : root_path(sign_in_email: true)
     redirect_to redirect_path, notice: "If that email has a Hackatime account, we've sent it a sign-in link!"
   end
 
   def add_email
     return unless require_signed_in!("Please sign in first to add an email")
 
-    email = params[:email].downcase
+    email = params[:email].to_s.downcase
+    return redirect_to(my_settings_path, alert: MISSING_EMAIL_ALERT) if email.blank?
+
     conflict =
       ("#{email} is already linked to an account." if EmailAddress.exists?(email: email)) ||
       ("#{email} already has a pending verification — check your inbox, or use \"Resend\" to get a new link." if EmailVerificationRequest.kept.exists?(email: email))
     return redirect_to(my_settings_path, alert: conflict) if conflict
 
     verification_request = current_user.email_verification_requests.create!(email: email)
-    mailer = EmailVerificationMailer.verify_email(verification_request)
-    Rails.env.production? ? mailer.deliver_later : mailer.deliver_now
+    deliver_verification_email(verification_request)
 
     redirect_to my_settings_path, notice: "Verification email sent — check #{email} to confirm it."
   rescue ActiveRecord::RecordInvalid => e
@@ -198,8 +200,7 @@ class SessionsController < ApplicationController
 
     verification_request.refresh_for_resend!
 
-    mailer = EmailVerificationMailer.verify_email(verification_request)
-    Rails.env.production? ? mailer.deliver_later : mailer.deliver_now
+    deliver_verification_email(verification_request)
 
     redirect_to my_settings_path, notice: "Verification email resent — check #{email} to confirm it."
   rescue ActiveRecord::RecordInvalid => e
@@ -209,7 +210,9 @@ class SessionsController < ApplicationController
   def unlink_email
     return unless require_signed_in!("Please sign in first to unlink an email")
 
-    email = params[:email].downcase
+    email = params[:email].to_s.downcase
+    return redirect_to(my_settings_path, alert: MISSING_EMAIL_ALERT) if email.blank?
+
     email_record = current_user.email_addresses.find_by(email: email)
 
     unless email_record
@@ -243,23 +246,16 @@ class SessionsController < ApplicationController
       return
     end
 
-    valid_token = SignInToken.where(token: params[:token], used_at: nil)
-                            .where("expires_at > ?", Time.current).first
+    valid_token = SignInToken.usable.find_by(token: params[:token])
 
     if valid_token
       valid_token.mark_used!
-      reset_session
-      session[:user_id] = valid_token.user_id
+      start_legacy_session(valid_token.user)
+      # The token carries the destination. It is also saved for the setup
+      # page's return button, kept from when email sign-in created accounts.
       continue_url = safe_return_url(valid_token.continue_param)
       session[:return_data] = build_return_data(continue_url)
-      if valid_token.user.hca_id.nil?
-        session[:hca_link_prompt] = true
-        redirect_to hca_link_prompt_path(continue: continue_url), notice: "Successfully signed in!"
-      elsif continue_url.present?
-        redirect_to continue_url, notice: "Successfully signed in!" # codeql[rb/url-redirection]
-      else
-        redirect_to root_path, notice: "Successfully signed in!"
-      end
+      redirect_after_legacy_sign_in(valid_token.user, continue_url, notice: "Successfully signed in!")
     else
       redirect_to root_path, alert: "Invalid or expired link"
     end
@@ -292,6 +288,30 @@ class SessionsController < ApplicationController
   private
 
   def client_ip = request.headers["CF-Connecting-IP"].presence || request.remote_ip
+
+  # Slack and email sign-in only reach existing accounts, which may predate HCA.
+  # The session is reset to prevent session fixation, and an account with no
+  # HCA identity is asked to link one (InertiaController#require_hca_link).
+  def start_legacy_session(user)
+    reset_session
+    session[:user_id] = user.id
+    session[:hca_link_prompt] = true if user.hca_id.nil?
+  end
+
+  def redirect_after_legacy_sign_in(user, continue_url, notice:)
+    if user.hca_id.nil?
+      redirect_to hca_link_prompt_path(continue: continue_url), notice: notice
+    elsif continue_url.present?
+      redirect_to continue_url, notice: notice # codeql[rb/url-redirection]
+    else
+      redirect_to root_path, notice: notice
+    end
+  end
+
+  def deliver_verification_email(verification_request)
+    mailer = EmailVerificationMailer.verify_email(verification_request)
+    Rails.env.production? ? mailer.deliver_later : mailer.deliver_now
+  end
 
   # A signed-in account with no HCA identity gains one instead of signing in again.
   def linking_hca_identity? = current_user.present? && current_user.hca_id.nil?

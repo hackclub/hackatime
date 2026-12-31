@@ -23,7 +23,7 @@ class TrustLevelAuditLog < ApplicationRecord
   def editable_by?(editor)
     editor.is_a?(User) &&
       editor == changed_by &&
-      editor.admin_level.in?(%w[admin superadmin ultraadmin]) &&
+      editor.admin_level.in?(User::ADMIN_LEVELS) &&
       created_at > EDIT_WINDOW.ago
   end
 

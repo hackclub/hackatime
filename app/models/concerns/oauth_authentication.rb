@@ -79,7 +79,7 @@ module OauthAuthentication
       }.compact.to_query}")
     end
 
-    def hca_id_from_token(code, redirect_uri)
+    def hca_id_from_code(code, redirect_uri)
       _access_token, hca_data = hca_identity_from_code(code, redirect_uri)
       hca_data&.dig("identity", "id")
     end
@@ -119,7 +119,7 @@ module OauthAuthentication
       }.to_query}")
     end
 
-    def from_hca_token(code, redirect_uri, ip_address = nil)
+    def from_hca_code(code, redirect_uri, ip_address = nil)
       access_token, hca_data = hca_identity_from_code(code, redirect_uri)
       return nil if hca_data.nil?
 
@@ -164,44 +164,25 @@ module OauthAuthentication
       user
     end
 
-    def from_slack_token(code, redirect_uri, ip_address = nil)
-      response = HTTP.post("https://slack.com/api/oauth.v2.access", form: {
-        client_id: ENV["SLACK_CLIENT_ID"], client_secret: ENV["SLACK_CLIENT_SECRET"],
-        code: code, redirect_uri: redirect_uri
-      })
-      data = JSON.parse(response.body.to_s)
-      return nil unless data["ok"]
+    # Signs in an existing account through Slack. Returns nil when Slack refuses
+    # the code or anything else fails, and raises SlackAccountNotFoundError
+    # when no account matches.
+    def from_slack_code(code, redirect_uri, ip_address = nil)
+      token_data = slack_token_data_from_code(code, redirect_uri)
+      return nil unless token_data
 
-      user_response = HTTP.auth("Bearer #{data['authed_user']['access_token']}")
-        .get("https://slack.com/api/users.info?user=#{data['authed_user']['id']}")
-      user_data = JSON.parse(user_response.body.to_s)
-      return nil unless user_data["ok"]
+      authed_user = token_data["authed_user"]
+      slack_user = slack_user_info(authed_user)
+      return nil unless slack_user
 
-      slack_user = user_data["user"] || {}
       email = (slack_user["profile"] || {})["email"]&.downcase
-      slack_uid = data.dig("authed_user", "id")
-      email_address = EmailAddress.find_or_initialize_by(email: email)
-      if email_address.source_preserved_for_deletion?
-        # An email kept from a deleted account does not reopen it. Only the
-        # Slack ID identifies an account, and the email stays as it is.
-        user = User.find_by(slack_uid:)
-        raise SlackAccountNotFoundError if user.nil?
-      else
-        user = email_address.user || User.find_by(slack_uid:)&.tap do |u|
-          u.email_addresses << email_address unless u.email_addresses.include?(email_address)
-        end
-        raise SlackAccountNotFoundError if user.nil?
+      user = account_for_slack_sign_in(authed_user["id"], email)
 
-        user.email_addresses.source_slack.where.not(email: email).update_all(source: :signing_in)
-        email_address.source = :slack
-        email_address.save! if email_address.persisted?
-      end
-
-      user.slack_uid = slack_uid
+      user.slack_uid = authed_user["id"]
       user.apply_slack_profile_attributes(slack_user)
       user.parse_and_set_timezone(slack_user["tz"])
-      user.slack_access_token = data["authed_user"]["access_token"]
-      user.slack_scopes = data["authed_user"]["scope"]&.split(/,\s*/)
+      user.slack_access_token = authed_user["access_token"]
+      user.slack_scopes = authed_user["scope"]&.split(/,\s*/)
       user.country_code = country_code_from_ip(ip_address) if user.country_code.blank?
       user.save!
       user
@@ -219,9 +200,76 @@ module OauthAuthentication
       nil
     end
 
-    def from_github_token(code, redirect_uri, current_user)
+    # Links a GitHub account to current_user. Returns nil when GitHub refuses
+    # the code or anything else fails.
+    def from_github_code(code, redirect_uri, current_user)
       return nil unless current_user
 
+      access_token = github_access_token_from_code(code, redirect_uri)
+      return nil unless access_token
+
+      github_user = JSON.parse(RepoHost::GithubService.get("https://api.github.com/user", token: access_token).body.to_s)
+      github_uid = github_user["id"]
+      unlink_github_from_other_accounts(github_uid, current_user)
+
+      current_user.github_uid = github_uid
+      current_user.github_username = github_user["login"].presence || github_user["name"].presence
+      current_user.github_avatar_url = github_user["avatar_url"]
+      current_user.github_access_token = access_token
+      current_user.save!
+
+      ScanGithubReposJob.perform_later(current_user.id)
+      current_user
+    rescue => e
+      report_error(e, message: "Error linking GitHub account: #{e.message}")
+      nil
+    end
+
+    private
+
+    # The code exchanges are not shared because the providers differ: HCA is
+    # read with raise_error, Slack answers a refusal with "ok": false and
+    # GitHub only replies in JSON when asked to.
+    def slack_token_data_from_code(code, redirect_uri)
+      response = HTTP.post("https://slack.com/api/oauth.v2.access", form: {
+        client_id: ENV["SLACK_CLIENT_ID"], client_secret: ENV["SLACK_CLIENT_SECRET"],
+        code: code, redirect_uri: redirect_uri
+      })
+      data = JSON.parse(response.body.to_s)
+      data if data["ok"]
+    end
+
+    def slack_user_info(authed_user)
+      response = HTTP.auth("Bearer #{authed_user['access_token']}")
+        .get("https://slack.com/api/users.info?user=#{authed_user['id']}")
+      data = JSON.parse(response.body.to_s)
+      data["user"] || {} if data["ok"]
+    end
+
+    # Finds the account for a Slack sign-in and marks its Slack email as the
+    # one that came from Slack. Raises SlackAccountNotFoundError when none matches.
+    def account_for_slack_sign_in(slack_uid, email)
+      email_address = EmailAddress.find_or_initialize_by(email: email)
+
+      # An email kept from a deleted account does not reopen it. Only the
+      # Slack ID identifies an account, and the email stays as it is.
+      if email_address.source_preserved_for_deletion?
+        return User.find_by(slack_uid:) || raise(SlackAccountNotFoundError)
+      end
+
+      user = email_address.user || User.find_by(slack_uid:)&.tap do |u|
+        # Appending to a saved account saves a new email at once.
+        u.email_addresses << email_address unless u.email_addresses.include?(email_address)
+      end
+      raise SlackAccountNotFoundError if user.nil?
+
+      user.email_addresses.source_slack.where.not(email: email).update_all(source: :signing_in)
+      email_address.source = :slack
+      email_address.save! if email_address.persisted?
+      user
+    end
+
+    def github_access_token_from_code(code, redirect_uri)
       response = HTTP.headers(accept: "application/json").post(
         "https://github.com/login/oauth/access_token",
         form: {
@@ -231,28 +279,15 @@ module OauthAuthentication
           redirect_uri: redirect_uri
         }
       )
-      data = JSON.parse(response.body.to_s)
-      return nil unless data["access_token"]
+      JSON.parse(response.body.to_s)["access_token"]
+    end
 
-      user_data = JSON.parse(RepoHost::GithubService.get("https://api.github.com/user", token: data["access_token"]).body.to_s)
-      github_uid = user_data["id"]
-
+    # One GitHub account links to one Hackatime account, so the newest link wins.
+    def unlink_github_from_other_accounts(github_uid, current_user)
       User.where(github_uid: github_uid).where.not(id: current_user.id).where.not(github_access_token: nil).find_each do |user|
         Rails.logger.info "Clearing GitHub token for User ##{user.id} (GitHub UID: #{github_uid}) - linking to new account"
         user.update!(github_access_token: nil, github_uid: nil, github_username: nil)
       end
-
-      current_user.github_uid = github_uid
-      current_user.github_username = user_data["login"].presence || user_data["name"].presence
-      current_user.github_avatar_url = user_data["avatar_url"]
-      current_user.github_access_token = data["access_token"]
-      current_user.save!
-
-      ScanGithubReposJob.perform_later(current_user.id)
-      current_user
-    rescue => e
-      report_error(e, message: "Error linking GitHub account: #{e.message}")
-      nil
     end
   end
 end

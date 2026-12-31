@@ -23,10 +23,6 @@
     flash = [],
     page_title,
   }: {
-    sign_in_email: boolean;
-    show_dev_tool: boolean;
-    dev_magic_link?: string | null;
-    csrf_token: string;
     home_stats: HomeStats;
     flash?: FlashMessage[];
     page_title: string;
@@ -40,6 +36,11 @@
       : 0,
   );
   const usersTracked = $derived(home_stats?.users_tracked ?? 0);
+
+  // Same timings as layouts/app/FlashMessages.svelte. That component clears
+  // layout.nav.flash and sits under the marketing header, so it is not reused.
+  const FLASH_HIDE_DELAY = 6000;
+  const FLASH_EXIT_MS = 250;
 
   let flashVisible = $state(false);
   let flashHiding = $state(false);
@@ -58,8 +59,8 @@
       removeId = setTimeout(() => {
         flashVisible = false;
         flashHiding = false;
-      }, 250);
-    }, 6000);
+      }, FLASH_EXIT_MS);
+    }, FLASH_HIDE_DELAY);
     return () => {
       clearTimeout(hideId);
       if (removeId) clearTimeout(removeId);

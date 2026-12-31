@@ -1,9 +1,8 @@
 require "digest"
 
-include ApplicationHelper
-include ErrorReporting
-
 class WakatimeService
+  include ErrorReporting
+
   def initialize(user: nil, specific_filters: [], allow_cache: true, limit: 10, start_date: nil, end_date: nil, scope: nil, boundary_aware: false, valid_timestamps_only: false, exclude_categories: [])
     @scope = scope || Heartbeat.all
     @scope = @scope.with_valid_timestamps if valid_timestamps_only
@@ -28,7 +27,9 @@ class WakatimeService
 
     @specific_filters = specific_filters
     @allow_cache = allow_cache
-    @raw_names = boundary_aware # test-mode parity: use raw key.presence names when boundary_aware
+    # Only the stats test_param mode sets boundary_aware. It came from the former
+    # TestWakatimeService, which returned names as stored, and keeps doing so.
+    @raw_names = boundary_aware
   end
 
   def generate_summary
@@ -119,8 +120,9 @@ class WakatimeService
   def generate_summary_chunk(group_by, durations)
     result = []
     durations.each do |key, value|
+      name = key.presence || "Other"
       entry = {
-        name: @raw_names ? (key.presence || "Other") : transform_display_name(group_by, key),
+        name: @raw_names ? name : self.class.display_name(group_by, name),
         total_seconds: value,
         text: ApplicationController.helpers.short_time_simple(value),
         hours: value / 3600,
@@ -136,9 +138,8 @@ class WakatimeService
     result
   end
 
-  def transform_display_name(group_by, key)
-    value = key.presence || "Other"
-    case group_by
+  def self.display_name(group_by, value)
+    case group_by.to_sym
     when :editor
       ApplicationController.helpers.display_editor_name(value)
     when :operating_system
@@ -186,16 +187,8 @@ class WakatimeService
     activity_by_date
   end
 
+  # activity_by_date fills in an empty day for any date it is asked about, so activity is never nil.
   def build_daily_summary(date, activity, timezone)
-    activity ||= {
-      total_seconds: 0,
-      projects: {},
-      ai_input_tokens: 0,
-      ai_input_token_count: 0,
-      ai_output_tokens: 0,
-      ai_output_token_count: 0,
-      ai_models: {}
-    }
     total_seconds = activity[:total_seconds]
     grand_total = duration(total_seconds)
     grand_total[:ai_input_tokens] = activity[:ai_input_tokens] if activity[:ai_input_token_count].positive?
@@ -206,7 +199,7 @@ class WakatimeService
         .map { |name, lines| { name: name, lines: lines } }
     end
 
-    day_start = date.beginning_of_day
+    day_start = date.in_time_zone(timezone)
     {
       grand_total: grand_total,
       branches: [],
@@ -222,7 +215,7 @@ class WakatimeService
         date: date.iso8601,
         start: day_start.utc.iso8601,
         end: day_start.end_of_day.utc.iso8601,
-        text: summary_date_text(date),
+        text: summary_date_text(date, timezone),
         timezone: timezone
       }
     }
@@ -264,8 +257,8 @@ class WakatimeService
     ApplicationController.helpers.short_time_detailed(total_seconds).presence || "0s"
   end
 
-  def summary_date_text(date)
-    today = Date.current
+  def summary_date_text(date, timezone)
+    today = Time.current.in_time_zone(timezone).to_date
     return "Today" if date == today
     return "Yesterday" if date == today - 1.day
 

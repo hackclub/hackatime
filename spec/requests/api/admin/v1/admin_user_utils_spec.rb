@@ -142,7 +142,7 @@ RSpec.describe 'Api::Admin::V1::UserUtils', type: :request, openapi_spec: 'admin
         run_test!
       end
 
-      response(422, 'missing id — Returned ("who?") when none of id, user_id or hca_id is supplied.') do
+      response(422, 'missing id — Returned ("user id required") when none of id, user_id or hca_id is supplied.') do
         let(:Authorization) { "Bearer dev-admin-api-key-12345" }
         let(:user_id) { '' }
         schema '$ref' => '#/components/schemas/Error'

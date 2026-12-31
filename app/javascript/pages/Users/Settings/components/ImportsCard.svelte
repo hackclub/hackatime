@@ -25,6 +25,7 @@
     },
   ] as const;
 
+  // Matches HeartbeatImportRun::ACTIVE_STATES.
   const IN_PROGRESS_STATES = [
     "queued",
     "requesting_dump",
@@ -32,6 +33,8 @@
     "downloading_dump",
     "importing",
   ];
+  // Unlike HeartbeatImportRun::REMOTE_SOURCE_KINDS, this includes
+  // wakatime_download_link, because those imports also report in this card.
   const REMOTE_SOURCE_KINDS = [
     "wakatime_dump",
     "wakatime_download_link",
@@ -68,6 +71,10 @@
     if (seconds === 0) return "now";
     return seconds < 60 ? `${seconds}s` : `${Math.ceil(seconds / 60)}m`;
   });
+  // WakaTime imports start from an OAuth link rather than an API key form.
+  const showWakatimeConnect = $derived(
+    usesWakatimeConnect && !cooldownActive && !importInProgress,
+  );
   const completedSummary = $derived(
     importState === "completed"
       ? `${formatCount(latestImport?.imported_count)} imported, ${formatCount(latestImport?.skipped_count)} skipped`
@@ -193,7 +200,7 @@
             <div></div>
           {/if}
           <div class="w-full sm:w-auto">
-            {#if usesWakatimeConnect && !cooldownActive && !importInProgress}
+            {#if showWakatimeConnect}
               <Button
                 native
                 href={wakatimeAuthorizePath}
@@ -208,7 +215,6 @@
                 variant="primary"
                 class="w-full"
                 disabled={cooldownActive ||
-                  usesWakatimeConnect ||
                   !remoteApiKey.trim() ||
                   importInProgress ||
                   processing}

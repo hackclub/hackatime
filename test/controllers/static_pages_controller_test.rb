@@ -11,6 +11,21 @@ class StaticPagesControllerTest < ActionDispatch::IntegrationTest
     assert_select "meta[name='twitter:image'][content=?]", og_image_url(page: "signin")
   end
 
+  test "signed out homepage leaves the development sign-in link for the sign in page" do
+    email = "dev-link-#{SecureRandom.hex(4)}@example.com"
+    create(:user, :with_email, email: email)
+    post email_auth_path, params: { email: email }
+    magic_link = session[:dev_magic_link]
+    assert magic_link
+
+    get root_path(sign_in_email: true)
+
+    # Only the sign in page shows the link, so the homepage must not use it up.
+    assert_inertia_component "Home/SignedOut"
+    assert_not inertia.props.key?("dev_magic_link")
+    assert_equal magic_link, session[:dev_magic_link]
+  end
+
   test "signed in homepage includes dashboard stats immediately when rollups exist" do
     travel_to Time.utc(2026, 4, 14, 12, 0, 0) do
       user = create(:user)

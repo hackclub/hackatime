@@ -8,7 +8,7 @@
 module AuthHelpers
   extend ActiveSupport::Concern
 
-  ADMIN_LEVELS = %w[admin superadmin ultraadmin].freeze
+  ADMIN_LEVELS = User::ADMIN_LEVELS
 
   # Redirects unsigned-in users; returns true if signed in.
   def require_signed_in!(message = "Please sign in first", redirect_path: root_path)

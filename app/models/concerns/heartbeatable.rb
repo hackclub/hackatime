@@ -12,6 +12,7 @@ module Heartbeatable
   # window's user_id order so Postgres aggregates them without sorting
   # millions of gaps again.
   DURATION_MAX_DAYS = 7
+  # One column per day, so DURATION_MAX_DAYS of them.
   AI_DAY_COLUMNS = <<~SQL.squish.freeze
     COALESCE(SUM(duration) FILTER (WHERE ai AND day = 0), 0), COALESCE(SUM(duration) FILTER (WHERE ai AND day = 1), 0),
     COALESCE(SUM(duration) FILTER (WHERE ai AND day = 2), 0), COALESCE(SUM(duration) FILTER (WHERE ai AND day = 3), 0),
@@ -211,6 +212,11 @@ module Heartbeatable
       days = days.excluding_browser_time if exclude_browser_time
       active_day = streak_day_sql(days)
 
+      # walk holds one row per user per day visited. Today (back 0) always
+      # steps to yesterday, and an older day steps further back only if it
+      # was active, so the walk stops one row past the last active day.
+      # MAX(back) - 1 therefore counts the active days before today, and
+      # today adds one more only if it is already active.
       sql = sanitize_sql_array([ <<~SQL.squish, { now: Time.current.to_f, user_ids: } ])
         WITH RECURSIVE walk AS (
           SELECT id AS user_id, timezone, (to_timestamp(:now) AT TIME ZONE timezone)::date AS day, 0 AS back
@@ -299,8 +305,11 @@ module Heartbeatable
       connection.select_all(sql).each_with_object({}) { |row, hash| hash[row["bucket"]] = row["duration"].to_i }
     end
 
+    # An ungrouped scope returns the total seconds as an Integer. A scope
+    # grouped by one column or SQL expression returns { group => seconds }.
     # With async: true, a grouped scope's query runs on the async query
-    # executor and an ActiveRecord::Promise of the durations is returned.
+    # executor and an ActiveRecord::Promise of that Hash is returned instead;
+    # an ungrouped scope ignores async.
     def duration_seconds(scope = all, async: false)
       scope = scope.with_valid_timestamps
 
@@ -340,6 +349,10 @@ module Heartbeatable
       base_scope = scope.model.all.with_valid_timestamps
       base_scope = base_scope.where.not(category: excluded_categories) if excluded_categories.present?
 
+      # The timeline is rebuilt from the model so the heartbeat before
+      # start_time can be found. Only scope's equality conditions on user_id,
+      # category, project and deleted_at carry over; any other condition, such
+      # as a language filter, a range or a SQL string, is dropped.
       where_values = scope.where_values_hash
       %w[user_id category project deleted_at].each do |key|
         base_scope = base_scope.where(key => where_values[key]) if where_values[key]

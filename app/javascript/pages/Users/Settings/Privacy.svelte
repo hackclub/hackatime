@@ -69,6 +69,19 @@
     );
   };
 
+  const confirmRotateApiKey = () => {
+    rotateApiKeyModalOpen = false;
+    rotateApiKey();
+  };
+
+  const revokeApplication = (applicationId: number) => {
+    if (!confirm("Are you sure?")) return;
+    router.delete(
+      settingsPrivacy.revokeApplication.path({ application_id: applicationId }),
+      { preserveScroll: true },
+    );
+  };
+
   const copyApiKey = async () => {
     if (!rotated_api_key || typeof navigator === "undefined") return;
     await navigator.clipboard.writeText(rotated_api_key);
@@ -137,15 +150,7 @@
             type="button"
             variant="surface"
             size="sm"
-            onclick={() => {
-              if (!confirm("Are you sure?")) return;
-              router.delete(
-                settingsPrivacy.revokeApplication.path({
-                  application_id: application.id,
-                }),
-                { preserveScroll: true },
-              );
-            }}
+            onclick={() => revokeApplication(application.id)}
           >
             Revoke
           </Button>
@@ -188,7 +193,7 @@
   {#snippet footer()}
     <Button
       type="button"
-      onclick={() => !rotatingApiKey && (rotateApiKeyModalOpen = true)}
+      onclick={() => (rotateApiKeyModalOpen = true)}
       disabled={rotatingApiKey}
     >
       {rotatingApiKey ? "Rotating..." : "Rotate API key"}
@@ -239,10 +244,7 @@
           type="button"
           variant="primary"
           class="h-10 w-full text-on-primary"
-          onclick={() => {
-            rotateApiKeyModalOpen = false;
-            rotateApiKey();
-          }}
+          onclick={confirmRotateApiKey}
         >
           Rotate key
         </Button>

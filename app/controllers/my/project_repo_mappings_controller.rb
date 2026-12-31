@@ -18,7 +18,7 @@ class My::ProjectRepoMappingsController < InertiaController
       interval: selected_interval,
       from: params[:from],
       to: params[:to],
-      interval_label: helpers.human_interval_name(selected_interval, from: params[:from], to: params[:to]),
+      # A deferred payload is not built yet, so its projects are counted separately.
       total_projects: projects_data.is_a?(Hash) ? projects_data[:projects].size : project_count(archived),
       projects_data: projects_data
     }
@@ -150,28 +150,36 @@ class My::ProjectRepoMappingsController < InertiaController
     build_projects_payload(projects)
   end
 
+  # Live data is a heartbeat query, deferred so the page renders first. Only the
+  # default all-time view of active projects can use the dashboard rollups,
+  # which answer at once. Reading them also refreshes stale rollups, and live
+  # data stands in until the first rollups exist.
   def projects_data_for_index(archived:)
     return empty_projects_payload unless current_user.heartbeats.exists?
-    return InertiaRails.defer { projects_payload(archived:) } if archived
-    return rollup_projects_payload(archived: archived) if rollup_projects_path?
+    return InertiaRails.defer { projects_payload(archived:) } if archived || !all_time_view?
 
-    InertiaRails.defer { projects_payload(archived: archived) }
+    rollups = DashboardRollup
+      .where(user_id: current_user.id, dimension: DashboardRollup::PROJECT_DETAILS_DIMENSION, bucket_value_present: true)
+      .to_a
+    refresh_rollups_if_stale(rollups)
+    return InertiaRails.defer { projects_payload(archived:) } if rollups.empty?
+
+    rollup_projects_payload(rollups, archived:)
   end
 
   def empty_projects_payload
     { total_time_seconds: 0, total_time_label: format_duration(0), has_activity: false, projects: [] }
   end
 
-  def rollup_projects_path? = selected_interval.blank? && params[:from].blank? && params[:to].blank?
+  def all_time_view? = selected_interval.blank? && params[:from].blank? && params[:to].blank?
 
-  def rollup_projects_payload(archived:)
-    rollups = DashboardRollup
-      .where(user_id: current_user.id, dimension: DashboardRollup::PROJECT_DETAILS_DIMENSION, bucket_value_present: true)
-      .to_a
+  def refresh_rollups_if_stale(rollups)
+    return unless DashboardRollup.dirty?(current_user.id) || rollups.empty?
 
-    DashboardRollupRefreshJob.schedule_for(current_user.id, wait: 0.seconds) if DashboardRollup.dirty?(current_user.id) || rollups.empty?
-    return InertiaRails.defer { projects_payload(archived: archived) } if rollups.empty?
+    DashboardRollupRefreshJob.schedule_for(current_user.id, wait: 0.seconds)
+  end
 
+  def rollup_projects_payload(rollups, archived:)
     mappings_by_name, archived_names, latest_user_commit_at_by_repo_id = projects_context(archived: archived)
 
     projects = rollups.filter_map do |rollup|

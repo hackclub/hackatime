@@ -1,4 +1,5 @@
 require "test_helper"
+require "webmock/minitest"
 
 class Api::V1::StatsControllerTest < ActionDispatch::IntegrationTest
   test "user_stats total_seconds matches full summary total for the same filters" do
@@ -208,6 +209,27 @@ class Api::V1::StatsControllerTest < ActionDispatch::IntegrationTest
     get "/api/v1/stats", headers: { "Authorization" => "Bearer #{admin_api_key.token}" }
 
     assert_response :unauthorized
+  end
+
+  test "aggregate stats finds a user by Slack email when the email is not stored" do
+    admin_api_key = create_admin_api_key
+    user = create(:user, slack_uid: "U_STATS_EMAIL")
+    create_heartbeat(user:, time: Time.utc(2025, 12, 15, 10, 0, 0).to_f, project: "slack", category: "coding")
+    create_heartbeat(user:, time: Time.utc(2025, 12, 15, 10, 1, 0).to_f, project: "slack", category: "coding")
+    stub_request(:get, "https://slack.com/api/users.lookupByEmail")
+      .with(query: { email: "slack-only@example.com" })
+      .to_return(body: { ok: true, user: { id: "U_STATS_EMAIL" } }.to_json)
+    stub_request(:get, "https://slack.com/api/users.lookupByEmail")
+      .with(query: { email: "unknown-slack@example.com" })
+      .to_return(body: { ok: true, user: { id: "U_NOBODY" } }.to_json)
+    headers = { "Authorization" => "Bearer #{admin_api_key.token}" }
+
+    get "/api/v1/stats", params: { user_email: "slack-only@example.com" }, headers: headers
+    assert_response :success
+    assert_equal "60", response.body
+
+    get "/api/v1/stats", params: { user_email: "unknown-slack@example.com" }, headers: headers
+    assert_response :not_found
   end
 
   private

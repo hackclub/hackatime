@@ -23,6 +23,8 @@ module DashboardData
       non_null.merge(nil => null_duration)
     end
 
+    # In the queries below each heartbeat owns the gap since the one before it on
+    # its timeline, capped at the heartbeat timeout. The first owns nothing.
     def project_details_snapshot(scope:)
       timeout = Heartbeat.heartbeat_timeout_duration.to_i
       relation_sql = scope.with_valid_timestamps
@@ -31,27 +33,25 @@ module DashboardData
         .to_sql
 
       rows = Heartbeat.connection.select_all(<<~SQL.squish)
-        SELECT grouped_time,
+        SELECT project,
                COUNT(*)::integer AS heartbeat_count,
                MIN(time) AS first_heartbeat,
                MAX(time) AS last_heartbeat,
                ARRAY_REMOVE(ARRAY_AGG(DISTINCT NULLIF(language, '')), NULL) AS languages,
                COALESCE(SUM(diff), 0)::integer AS duration
         FROM (
-          SELECT project AS grouped_time,
+          SELECT project,
                  time,
                  language,
-                 CASE
-                   WHEN LAG(time) OVER (PARTITION BY project ORDER BY time, id) IS NULL THEN 0
-                   ELSE LEAST(time - LAG(time) OVER (PARTITION BY project ORDER BY time, id), #{timeout})
-                 END AS diff
+                 LEAST(COALESCE(time - LAG(time) OVER timeline, 0), #{timeout}) AS diff
           FROM (#{relation_sql}) project_detail_heartbeats
+          WINDOW timeline AS (PARTITION BY project ORDER BY time, id)
         ) diffs
-        GROUP BY grouped_time
+        GROUP BY project
       SQL
 
       rows.each_with_object({}) do |row, result|
-        result[row["grouped_time"]] = {
+        result[row["project"]] = {
           total_seconds: row["duration"].to_i,
           total_heartbeats: row["heartbeat_count"].to_i,
           first_heartbeat: row["first_heartbeat"],
@@ -81,28 +81,24 @@ module DashboardData
       quoted_timezone = Heartbeat.connection.quote(user.timezone)
       week_group_sql = "DATE_TRUNC('week', to_timestamp(time) AT TIME ZONE #{quoted_timezone})"
 
+      timeout = Heartbeat.heartbeat_timeout_duration.to_i
       rows = Heartbeat.connection.select_all(<<~SQL.squish)
         SELECT TO_CHAR(week_group, 'YYYY-MM-DD') AS week_key,
-               grouped_time,
+               project,
                COALESCE(SUM(diff), 0)::integer AS duration
         FROM (
-          SELECT project AS grouped_time,
+          SELECT project,
                  #{week_group_sql} AS week_group,
-                 CASE
-                   WHEN LAG(time) OVER (PARTITION BY project, #{week_group_sql} ORDER BY time, id) IS NULL THEN 0
-                   ELSE LEAST(
-                     time - LAG(time) OVER (PARTITION BY project, #{week_group_sql} ORDER BY time, id),
-                     #{Heartbeat.heartbeat_timeout_duration.to_i}
-                   )
-                 END AS diff
+                 LEAST(COALESCE(time - LAG(time) OVER timeline, 0), #{timeout}) AS diff
           FROM (#{relation_sql}) dashboard_heartbeats
+          WINDOW timeline AS (PARTITION BY project, #{week_group_sql} ORDER BY time, id)
         ) diffs
-        GROUP BY week_group, grouped_time
-        ORDER BY week_key DESC, grouped_time
+        GROUP BY week_group, project
+        ORDER BY week_key DESC, project
       SQL
 
       rows.each do |row|
-        result[row["week_key"]][row["grouped_time"]] = row["duration"].to_i
+        result[row["week_key"]][row["project"]] = row["duration"].to_i
       end
 
       result
@@ -116,11 +112,10 @@ module DashboardData
         rows = Heartbeat.connection.select_all(<<~SQL.squish).to_a
           WITH today_rows AS (#{today_sql}),
                duration_calc AS (
-                 SELECT
-                   CASE WHEN LAG(time) OVER (ORDER BY time, id) IS NULL THEN 0
-                        ELSE LEAST(time - LAG(time) OVER (ORDER BY time, id), #{timeout}) END AS diff
+                 SELECT LEAST(COALESCE(time - LAG(time) OVER timeline, 0), #{timeout}) AS diff
                  FROM today_rows
                  WHERE time IS NOT NULL AND time >= 0 AND time <= 253402300799
+                 WINDOW timeline AS (ORDER BY time, id)
                ),
                total_duration AS (SELECT COALESCE(SUM(diff), 0)::integer AS total FROM duration_calc)
           SELECT DISTINCT
@@ -192,11 +187,9 @@ module DashboardData
         FROM (
           SELECT EXTRACT(ISODOW FROM #{local_time_sql})::integer AS weekday,
                  EXTRACT(HOUR FROM #{local_time_sql})::integer AS hour,
-                 CASE
-                   WHEN LAG(time) OVER (ORDER BY time, id) IS NULL THEN 0
-                   ELSE LEAST(time - LAG(time) OVER (ORDER BY time, id), #{timeout})
-                 END AS diff
+                 LEAST(COALESCE(time - LAG(time) OVER timeline, 0), #{timeout}) AS diff
           FROM (#{relation_sql}) coding_rhythm_heartbeats
+          WINDOW timeline AS (ORDER BY time, id)
         ) diffs
         GROUP BY weekday, hour
         ORDER BY weekday, hour
@@ -231,6 +224,12 @@ module DashboardData
       end
     end
 
+    # A filtered heartbeat still owns the gap since the heartbeat before it on
+    # the whole timeline, even when that earlier heartbeat is filtered out.
+    # Up to PREDECESSOR_LOOKUP_LIMIT matches, each one finds its predecessor
+    # with an indexed lookup, which avoids reading the rest of the timeline.
+    # Past that, so many lookups cost more than windowing the whole timeline
+    # once and filtering afterwards.
     def adaptive_filtered_snapshot(user:, scope:)
       matches = yield scope.with_valid_timestamps
       attributed = if matches.reorder(nil).limit(PREDECESSOR_LOOKUP_LIMIT + 1).count <= PREDECESSOR_LOOKUP_LIMIT
@@ -288,7 +287,7 @@ module DashboardData
         SQL
       end
       aggregates << <<~SQL.squish
-        SELECT 'weekly_project', project::text, #{week}, SUM(duration), NULL::bigint
+        SELECT '#{WEEKLY_PROJECT_DIMENSION}', project::text, #{week}, SUM(duration), NULL::bigint
         FROM filtered
         WHERE time BETWEEN #{Heartbeat.connection.quote(ranges.last[1])} AND #{Heartbeat.connection.quote(ranges.first[2])}
         GROUP BY #{week}, project
@@ -315,7 +314,7 @@ module DashboardData
         when "total"
           snapshot[:total_time] = duration
           snapshot[:total_heartbeats] = row["heartbeats"].to_i
-        when "weekly_project"
+        when WEEKLY_PROJECT_DIMENSION
           snapshot[:weekly_project_stats].fetch(row["week_key"])[row["bucket"]] = duration
         when "coding_rhythm"
           snapshot[:coding_rhythm][:duration_by_slot][row["bucket"]] = duration

@@ -98,6 +98,7 @@
       if (!res.ok) throw new Error(`Search failed with ${res.status}`);
 
       const nextResults = await res.json();
+      // A body that finished reading just before the abort still lands here.
       if (requestSequence !== searchSequence) return;
 
       results = nextResults;
@@ -130,6 +131,9 @@
       return;
     }
 
+    // A closed list still holds its results, so keys must not pick a user the
+    // person can no longer see.
+    if (!open) return;
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Enter")
       return;
 

@@ -230,7 +230,7 @@ class UserTest < ActiveSupport::TestCase
 
     authenticated_user = nil
     assert_enqueued_with(job: SlackProfileSyncJob, args: [ user.id ]) do
-      authenticated_user = User.from_hca_token("code", "https://example.com/auth/hca/callback")
+      authenticated_user = User.from_hca_code("code", "https://example.com/auth/hca/callback")
     end
 
     assert_equal user, authenticated_user
@@ -254,7 +254,7 @@ class UserTest < ActiveSupport::TestCase
 
     authenticated_user = nil
     assert_enqueued_with(job: SlackProfileSyncJob, args: [ user.id ]) do
-      authenticated_user = User.from_hca_token("code", "https://example.com/auth/hca/callback")
+      authenticated_user = User.from_hca_code("code", "https://example.com/auth/hca/callback")
     end
 
     assert_equal user, authenticated_user
@@ -273,7 +273,7 @@ class UserTest < ActiveSupport::TestCase
         scopes: %w[email slack_id]
       }.to_json)
 
-    authenticated_user = User.from_hca_token("code", "https://example.com/auth/hca/callback")
+    authenticated_user = User.from_hca_code("code", "https://example.com/auth/hca/callback")
 
     assert_equal user, authenticated_user
     assert_nil user.reload.slack_uid
@@ -285,7 +285,7 @@ class UserTest < ActiveSupport::TestCase
     stub_hca_identity(id: "hca-mixed", primary_email: "Mixed-Case@Example.com")
 
     assert_no_difference "User.count" do
-      assert_equal user, User.from_hca_token("code", "https://example.com/auth/hca/callback")
+      assert_equal user, User.from_hca_code("code", "https://example.com/auth/hca/callback")
     end
     assert_equal "hca-mixed", user.reload.hca_id
   end
@@ -297,7 +297,7 @@ class UserTest < ActiveSupport::TestCase
 
     assert_no_difference "User.count" do
       assert_raises(OauthAuthentication::HCAIdentityConflictError) do
-        User.from_hca_token("code", "https://example.com/auth/hca/callback")
+        User.from_hca_code("code", "https://example.com/auth/hca/callback")
       end
     end
     assert_equal "hca-original", user.reload.hca_id
@@ -309,7 +309,7 @@ class UserTest < ActiveSupport::TestCase
 
     assert_no_difference [ "User.count", "EmailAddress.count" ] do
       assert_raises(OauthAuthentication::HCAIdentityConflictError) do
-        User.from_hca_token("code", "https://example.com/auth/hca/callback")
+        User.from_hca_code("code", "https://example.com/auth/hca/callback")
       end
     end
     assert_equal "hca-original", user.reload.hca_id
@@ -321,7 +321,7 @@ class UserTest < ActiveSupport::TestCase
     create(:email_address, user: unlinked, email: "unlinked@example.com")
     stub_hca_identity(id: "hca-other", slack_id: "U_SHARED", primary_email: "unlinked@example.com")
 
-    assert_equal unlinked, User.from_hca_token("code", "https://example.com/auth/hca/callback")
+    assert_equal unlinked, User.from_hca_code("code", "https://example.com/auth/hca/callback")
     assert_equal "hca-other", unlinked.reload.hca_id
     assert_nil unlinked.slack_uid
   end
@@ -329,11 +329,11 @@ class UserTest < ActiveSupport::TestCase
   test "HCA authentication does not reuse the previous sign-in when an identity has no ID" do
     previous = create(:user, hca_id: "hca-previous")
     stub_hca_identity(id: "hca-previous")
-    assert_equal previous, User.from_hca_token("code", "https://example.com/auth/hca/callback")
+    assert_equal previous, User.from_hca_code("code", "https://example.com/auth/hca/callback")
 
     stub_hca_identity(id: nil)
 
-    assert_nil User.from_hca_token("code", "https://example.com/auth/hca/callback")
+    assert_nil User.from_hca_code("code", "https://example.com/auth/hca/callback")
     assert_equal "hca-previous", previous.reload.hca_id
   end
 
@@ -617,7 +617,7 @@ class UserHCASignInConcurrencyTest < ActiveSupport::TestCase
 
     signer = Thread.new do
       ActiveRecord::Base.connection_pool.with_connection do
-        User.from_hca_token("code", "https://example.com/auth/hca/callback").tap { |user| @users << user if user }
+        User.from_hca_code("code", "https://example.com/auth/hca/callback").tap { |user| @users << user if user }
       end
     end
     signer.report_on_exception = false

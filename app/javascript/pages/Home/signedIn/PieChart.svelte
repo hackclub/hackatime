@@ -1,14 +1,18 @@
 <script lang="ts">
   import { arc as d3Arc, pie as d3Pie, type PieArcDatum } from "d3-shape";
-  import { Spring } from "svelte/motion";
   import { fade } from "svelte/transition";
   import Button from "../../../components/Button.svelte";
   import { secondsToDisplay, CHART_COLORS as FALLBACK_COLORS } from "./utils";
+  import { ChartTooltip } from "./chartTooltip.svelte";
 
   type ChartDatum = { name: string; value: number };
 
+  // The SVG is drawn in a 300 by 300 box and scaled to fit its container.
   const CHART_WIDTH = 300;
   const CHART_HEIGHT = 300;
+  // Rough tooltip size, used to keep it inside the window.
+  const TOOLTIP_WIDTH = 150;
+  const TOOLTIP_HEIGHT = 50;
 
   let {
     title,
@@ -24,6 +28,8 @@
     Object.entries(stats).map(([name, value]) => ({ name, value })),
   );
 
+  // Languages pass their own colours. Slices without one, and charts without
+  // a map, take the shared palette in order.
   const colors = $derived.by(() => {
     if (!Object.keys(colorMap).length) return FALLBACK_COLORS;
     let idx = 0;
@@ -33,22 +39,15 @@
     );
   });
 
+  // Room under the pie for the legend: about four items fit on each 18 unit
+  // row, plus 24 units of margin, capped so the pie keeps most of the box.
   const legendPadding = $derived(
     Math.min(96, 24 + Math.max(1, Math.ceil(data.length / 4)) * 18),
   );
 
   let selectedName = $state<string | null>(null);
-  let highlightedName = $state<string | null>(null);
-  let tooltip = $state<{
-    datum: ChartDatum;
-    color: string;
-    x: number;
-    y: number;
-  } | null>(null);
-  let hideTimeout: ReturnType<typeof setTimeout> | undefined;
-
-  const tooltipX = new Spring<number | null>(null);
-  const tooltipY = new Spring<number | null>(null);
+  const tooltip = new ChartTooltip<{ datum: ChartDatum; color: string }>();
+  const highlightedName = $derived(tooltip.data?.datum.name ?? null);
 
   const colorFor = (datum: ChartDatum) =>
     colors[data.findIndex((item) => item.name === datum.name) % colors.length];
@@ -78,31 +77,18 @@
     }
   });
 
+  // New data can remove the hovered slice, and an unmounted chart must not
+  // keep a pending hide.
   $effect(() => {
     data;
-
-    if (hideTimeout) clearTimeout(hideTimeout);
-    hideTimeout = undefined;
-    highlightedName = null;
-    tooltip = null;
-
-    return () => {
-      if (hideTimeout) clearTimeout(hideTimeout);
-    };
-  });
-
-  $effect(() => {
-    if (tooltip) {
-      tooltipX.set(tooltip.x, { instant: tooltipX.target === null });
-      tooltipY.set(tooltip.y, { instant: tooltipY.target === null });
-    }
+    return () => tooltip.clear();
   });
 
   const tooltipPosition = (event: PointerEvent | FocusEvent) => {
     if (event instanceof PointerEvent) {
       return {
-        x: Math.min(event.clientX + 10, window.innerWidth - 150),
-        y: Math.min(event.clientY + 10, window.innerHeight - 50),
+        x: Math.min(event.clientX + 10, window.innerWidth - TOOLTIP_WIDTH),
+        y: Math.min(event.clientY + 10, window.innerHeight - TOOLTIP_HEIGHT),
       };
     }
 
@@ -120,19 +106,12 @@
     datum: ChartDatum,
     color: string,
   ) => {
-    if (hideTimeout) clearTimeout(hideTimeout);
-    highlightedName = datum.name;
-    tooltip = { datum, color, ...tooltipPosition(event) };
+    const { x, y } = tooltipPosition(event);
+    tooltip.show({ datum, color });
+    tooltip.moveTo(x, y);
   };
 
-  const hideTooltip = () => {
-    if (hideTimeout) clearTimeout(hideTimeout);
-    hideTimeout = setTimeout(() => {
-      hideTimeout = undefined;
-      highlightedName = null;
-      tooltip = null;
-    });
-  };
+  const hideTooltip = () => tooltip.hide();
 
   const toggleSelection = (name: string) => {
     selectedName = selectedName === name ? null : name;
@@ -210,11 +189,11 @@
   </div>
 </div>
 
-{#if tooltip}
+{#if tooltip.data}
   <div
     class="pointer-events-none fixed z-50 select-none"
-    style:left={`${tooltipX.current ?? tooltip.x}px`}
-    style:top={`${tooltipY.current ?? tooltip.y}px`}
+    style:left={`${tooltip.x.current}px`}
+    style:top={`${tooltip.y.current}px`}
     role="tooltip"
     transition:fade={{ duration: 100 }}
   >
@@ -224,11 +203,11 @@
     >
       <span
         class="h-2 w-2 shrink-0 rounded-full"
-        style:background-color={tooltip.color}
+        style:background-color={tooltip.data.color}
       ></span>
-      <span class="text-surface-content/75">{tooltip.datum.name}</span>
+      <span class="text-surface-content/75">{tooltip.data.datum.name}</span>
       <span class="tabular-nums">
-        {secondsToDisplay(tooltip.datum.value)}
+        {secondsToDisplay(tooltip.data.datum.value)}
       </span>
     </div>
   </div>

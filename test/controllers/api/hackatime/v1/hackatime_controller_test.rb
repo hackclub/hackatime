@@ -462,6 +462,23 @@ class Api::Hackatime::V1::HackatimeControllerTest < ActionDispatch::IntegrationT
     assert_equal 180, payload.dig("cumulative_total", "seconds")
   end
 
+  test "summaries use the requested timezone for day boundaries and labels" do
+    api_key = create(:user, timezone: "UTC").api_keys.create!(name: "primary")
+    # Still 1 November in New York, where the clocks went back that morning.
+    travel_to Time.utc(2026, 11, 2, 3)
+
+    get "/api/hackatime/v1/users/current/summaries",
+      params: { start: "2026-10-31", end: "2026-11-01", timezone: "America/New_York" },
+      headers: { "Authorization" => "Bearer #{api_key.token}" }
+
+    assert_response :success
+    ranges = response.parsed_body["data"].map { |day| day["range"].values_at("start", "end", "text") }
+    assert_equal [
+      [ "2026-10-31T04:00:00Z", "2026-11-01T03:59:59Z", "Yesterday" ],
+      [ "2026-11-01T04:00:00Z", "2026-11-02T04:59:59Z", "Today" ]
+    ], ranges
+  end
+
   test "summaries reject missing or invalid date ranges" do
     user = create(:user)
     api_key = create(:api_key, user: user, name: "primary")

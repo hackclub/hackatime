@@ -28,8 +28,10 @@
   );
   const cancelPath = doorkeeperApplications.index.path();
 
-  const row =
+  const optionRowClass =
     "flex cursor-pointer items-start gap-3 rounded-lg border border-surface-200 bg-darker/70 p-3 hover:border-surface-300";
+  const checkboxClass =
+    "mt-1 h-4 w-4 rounded border-surface-300 bg-darker text-primary";
 </script>
 
 {#if errors.full_messages.length > 0}
@@ -112,18 +114,20 @@
         <p class="mb-2 block text-sm font-medium text-surface-content">
           Scopes
         </p>
+        <!-- Browsers send nothing when every box is unticked, so this blank
+             value lets the update clear all scopes. -->
         <input type="hidden" name="doorkeeper_application[scopes][]" value="" />
 
         <div class="space-y-2">
           {#each scope_options as scope}
-            <label class={row} for={`scope_${scope.value}`}>
+            <label class={optionRowClass} for={`scope_${scope.value}`}>
               <input
                 id={`scope_${scope.value}`}
                 type="checkbox"
                 name="doorkeeper_application[scopes][]"
                 value={scope.value}
                 checked={selectedScopes.includes(scope.value)}
-                class="mt-1 h-4 w-4 rounded border-surface-300 bg-darker text-primary"
+                class={checkboxClass}
               />
               <span>
                 <span class="text-sm font-medium text-surface-content">
@@ -148,8 +152,8 @@
       <CheckboxField
         native
         align="start"
-        class={row}
-        inputClass="mt-1 h-4 w-4 rounded border-surface-300 bg-darker text-primary"
+        class={optionRowClass}
+        inputClass={checkboxClass}
         checked={application.confidential}
         name="doorkeeper_application[confidential]"
       >
@@ -166,8 +170,8 @@
       <CheckboxField
         native
         align="start"
-        class={row}
-        inputClass="mt-1 h-4 w-4 rounded border-surface-300 bg-darker text-primary"
+        class={optionRowClass}
+        inputClass={checkboxClass}
         checked={application.redirect_to_hca_login}
         name="doorkeeper_application[redirect_to_hca_login]"
       >

@@ -10,12 +10,20 @@ module Privacy
       leaderboard_entries project_labels project_repo_mappings repo_host_events
       sign_in_tokens trust_level_audit_logs wakatime_mirrors commits
     ].freeze
+    # Jobs whose first argument is a user ID. Queued rows for the subject are
+    # inventoried and deleted with the account.
     USER_JOBS = %w[
       AttemptProjectRepoMappingJob DashboardRollupRefreshJob HeartbeatExportJob
       LeaderboardShadowbanExpirationJob OnboardingCheckInEmailJob PullRepoCommitsJob
       ScanGithubReposJob SlackProfileSyncJob WeeklySummaryUserEmailJob
     ].freeze
+    # Jobs whose first argument is a heartbeat import run ID.
     IMPORT_JOBS = %w[HeartbeatImportJob HeartbeatImportDumpJob HeartbeatImportRemoteDownloadJob].freeze
+    # Jobs that can write any user's data without naming them. Erasure refuses
+    # with work_in_progress while one runs, and holds the advisory locks of the
+    # unfinished ones until it commits so none can start meanwhile.
+    # ScanGithubReposJob is in both lists: given a user ID it scans that user,
+    # and without one it scans everyone.
     GLOBAL_WRITERS = %w[
       LeaderboardUpdateJob ProcessAccountDeletionsJob SailorsLogPollForChangesJob
       SlackUsernameUpdateJob UserSlackStatusUpdateJob WeeklySummaryEmailJob
@@ -57,46 +65,34 @@ module Privacy
     end
 
     def call(action:)
-      if action == "delete"
-        with_deletion_deadline { |deadline| execute(action:, deadline:) }
-      else
-        execute(action:)
+      case action
+      when "delete" then with_deletion_deadline { |deadline| erase(deadline) }
+      when "export" then export
+      else raise ArgumentError, "unknown privacy action: #{action.inspect}"
       end
     end
 
     private
 
-    def execute(action:, deadline: nil)
-      result = nil
-      ActiveRecord::Base.transaction(requires_new: true) do
-        connection.execute("SET LOCAL lock_timeout = '2s'")
-        connection.execute("SET LOCAL statement_timeout = '8s'") unless deadline
-        if action == "delete" && !connection.select_value("SELECT pg_try_advisory_xact_lock(#{Cache::ActivityJob::ERASURE_LOCK_KEY})")
-          raise Error.new("work_in_progress", 503)
-        end
-        users = matched_users
-        users = users.lock if action == "delete"
-        @users = users.to_a
-        @user_ids = @users.map(&:id)
-        @emails = (@claims.dig("subject", "emails") + EmailAddress.where(user_id: @user_ids).pluck(:email)).compact.map(&:downcase).uniq
-        @slack_ids = (@users.map(&:slack_uid) + [ @claims.dig("subject", "slack_id") ]).compact.uniq
-        @identity_ids = (@users.map(&:hca_id) + [ @claims.dig("subject", "identity_id") ]).compact.uniq
-        connection.execute("LOCK TABLE good_jobs IN SHARE ROW EXCLUSIVE MODE") if action == "delete"
-        build_inventory
-        build_retained_inventory
-        found = @users.any? || @scopes.any? { |_, relation| relation.exists? } || @blobs.any? || @files.any? || @shared_commits.exists?
+    def export
+      with_inventory do |found|
+        @scopes.each { |table, relation| retain(table, relation.count, "held by Hackatime; export is read-only") }
+        retain("users", @users.size, "held by Hackatime; export is read-only")
+        retain("storage_objects", @blobs.size, "held by Hackatime; export is read-only")
+        retain("import_files", @files.size, "held by Hackatime; export is read-only")
+        retain("oauth_applications", OauthApplication.where(owner_type: "User", owner_id: @user_ids).count, "owned integrations; ownership requires manual review before deletion")
+        retain("repositories", Repository.where(id: @repository_ids).count, "public repository metadata associated with the account")
+        @references.each { |type, (scope, _field)| retain(type, scope.count, "other users' records referring to this administrator") }
+        retain("moderation_decisions", @audit.count, "decisions about other users referring to this administrator")
+        retain("shared_commit_authorship", @shared_commits.count, "author identity copied in another user's imported commits")
+        report(found)
+      end
+    end
 
-        if action == "export"
-          @scopes.each { |table, relation| retain(table, relation.count, "held by Hackatime; export is read-only") }
-          retain("users", @users.size, "held by Hackatime; export is read-only")
-          retain("storage_objects", @blobs.size, "held by Hackatime; export is read-only")
-          retain("import_files", @files.size, "held by Hackatime; export is read-only")
-          retain("oauth_applications", OauthApplication.where(owner_type: "User", owner_id: @user_ids).count, "owned integrations; ownership requires manual review before deletion")
-          retain("repositories", Repository.where(id: @repository_ids).count, "public repository metadata associated with the account")
-          @references.each { |type, (scope, _field)| retain(type, scope.count, "other users' records referring to this administrator") }
-          retain("moderation_decisions", @audit.count, "decisions about other users referring to this administrator")
-          retain("shared_commit_authorship", @shared_commits.count, "author identity copied in another user's imported commits")
-        elsif found
+    def erase(deadline)
+      result = nil
+      with_inventory(deadline:) do |found|
+        if found
           check_manual_review!
           erase_database
           unless @claims["dry_run"]
@@ -107,14 +103,44 @@ module Privacy
           end
         end
 
-        result = { request_id: @claims["request_id"], found: found, dry_run: @claims["dry_run"], deleted: @deleted, retained: @retained }
-        raise ActiveRecord::Rollback if action == "delete" && @claims["dry_run"]
+        result = report(found)
+        raise ActiveRecord::Rollback if @claims["dry_run"]
       end
       result
+    end
+
+    # Export and erasure read the same inventory, so an export lists exactly
+    # what an erasure would touch. Only erasure (given a deadline) takes locks:
+    # the erasure lock, then the subject's user rows, then good_jobs.
+    def with_inventory(deadline: nil)
+      erasing = !deadline.nil?
+      ActiveRecord::Base.transaction(requires_new: true) do
+        connection.execute("SET LOCAL lock_timeout = '2s'")
+        connection.execute("SET LOCAL statement_timeout = '8s'") unless erasing
+        if erasing && !connection.select_value("SELECT pg_try_advisory_xact_lock(#{Cache::ActivityJob::ERASURE_LOCK_KEY})")
+          raise Error.new("work_in_progress", 503)
+        end
+        users = matched_users
+        users = users.lock if erasing
+        @users = users.to_a
+        @user_ids = @users.map(&:id)
+        @emails = (@claims.dig("subject", "emails") + EmailAddress.where(user_id: @user_ids).pluck(:email)).compact.map(&:downcase).uniq
+        @slack_ids = (@users.map(&:slack_uid) + [ @claims.dig("subject", "slack_id") ]).compact.uniq
+        @identity_ids = (@users.map(&:hca_id) + [ @claims.dig("subject", "identity_id") ]).compact.uniq
+        connection.execute("LOCK TABLE good_jobs IN SHARE ROW EXCLUSIVE MODE") if erasing
+        build_inventory
+        build_retained_inventory
+        found = @users.any? || @scopes.any? { |_, relation| relation.exists? } || @blobs.any? || @files.any? || @shared_commits.exists?
+        yield found
+      end
     rescue ActiveRecord::LockWaitTimeout, ActiveRecord::StatementInvalid => error
       raise unless error.is_a?(ActiveRecord::LockWaitTimeout) || error.cause.is_a?(PG::QueryCanceled)
-      raise Error.new("manual_review_required", 409) if deadline && error.cause.is_a?(PG::QueryCanceled)
+      raise Error.new("manual_review_required", 409) if erasing && error.cause.is_a?(PG::QueryCanceled)
       raise Error.new("work_in_progress", 503)
+    end
+
+    def report(found)
+      { request_id: @claims["request_id"], found: found, dry_run: @claims["dry_run"], deleted: @deleted, retained: @retained }
     end
 
     def with_deletion_deadline
@@ -132,13 +158,14 @@ module Privacy
           expires_at = Process.clock_gettime(Process::CLOCK_MONOTONIC) + LOCK_BUDGET
           deadline = DatabaseDeadline.new(connection, expires_at)
           completed = Queue.new
-          expired = false
+          # The thread's value is true once it has fired, whether or not the
+          # termination reached PostgreSQL.
           watchdog = Thread.new do
             remaining = [ expires_at - Process.clock_gettime(Process::CLOCK_MONOTONIC), 0 ].max
-            unless completed.pop(timeout: remaining)
-              expired = true
-              control.exec_params("SELECT pg_terminate_backend($1)", [ pid ])
-            end
+            next false if completed.pop(timeout: remaining)
+
+            control.exec_params("SELECT pg_terminate_backend($1)", [ pid ])
+            true
           end
           watchdog.report_on_exception = false
 
@@ -149,16 +176,19 @@ module Privacy
             completed << true
             # Join BEFORE commit/rollback can return the backend to PgBouncer.
             # Never terminate a backend which another request may have borrowed.
-            begin
+            fired = begin
               watchdog.value
             rescue PG::Error
-              expired = true
+              # Only the termination query uses the control connection.
               Rails.logger.warn("Privacy erasure watchdog connection failed")
+              true
             end
-            if expired || Process.clock_gettime(Process::CLOCK_MONOTONIC) >= expires_at
-              connection.disconnect! if expired
-              raise Error.new("manual_review_required", 409)
-            end
+            # Finishing after the budget voids the work even if the watchdog
+            # lost the race. Only a fired watchdog may have killed this backend,
+            # so only then is the connection unsafe to reuse.
+            expired = fired || Process.clock_gettime(Process::CLOCK_MONOTONIC) >= expires_at
+            connection.disconnect! if fired
+            raise Error.new("manual_review_required", 409) if expired
           end
           unless nested
             # The watchdog must be disarmed before COMMIT. Bound that final
@@ -189,21 +219,29 @@ module Privacy
     end
 
     def build_inventory
-      @scopes = OWNED_TABLES.index_with { |name| table(name).where(user_id: name == "project_labels" ? @user_ids.map(&:to_s) : @user_ids) }
+      # Reassigning a key keeps its position, which fixes deletion and report order.
+      @scopes = OWNED_TABLES.index_with { |name| table(name).where(user_id: @user_ids) }
+      # project_labels.user_id is a string column.
+      @scopes["project_labels"] = table("project_labels").where(user_id: @user_ids.map(&:to_s))
+      # Hidden heartbeats are the subject's data too.
       @scopes["heartbeats"] = @scopes.fetch("heartbeats").annotate(HeartbeatExclusion::INCLUDE_HIDDEN_TAG)
-      %w[email_verification_requests email_addresses].each do |name|
-        @scopes[name] = @scopes[name].or(table(name).where("LOWER(email) IN (?)", @emails))
-      end
-      %w[sailors_logs sailors_log_notification_preferences sailors_log_slack_notifications].each do |name|
-        @scopes[name] = table(name).where(slack_uid: @slack_ids)
-      end
-      messages = table("sailors_log_leaderboards").where(slack_uid: @slack_ids)
-      @slack_ids.each { |id| messages = messages.or(table("sailors_log_leaderboards").where("message LIKE ?", "%<@#{ActiveRecord::Base.sanitize_sql_like(id)}>%")) }
-      @scopes["sailors_log_leaderboards"] = messages
-      %w[oauth_access_grants oauth_access_tokens].each { |name| @scopes[name] = table(name).where(resource_owner_id: @user_ids) }
+      # Rows under another account can still hold the subject's address.
+      @scopes["email_verification_requests"] = @scopes["email_verification_requests"].or(table("email_verification_requests").where("LOWER(email) IN (?)", @emails))
+      @scopes["email_addresses"] = @scopes["email_addresses"].or(table("email_addresses").where("LOWER(email) IN (?)", @emails))
+      @scopes["sailors_logs"] = table("sailors_logs").where(slack_uid: @slack_ids)
+      @scopes["sailors_log_notification_preferences"] = table("sailors_log_notification_preferences").where(slack_uid: @slack_ids)
+      @scopes["sailors_log_slack_notifications"] = table("sailors_log_slack_notifications").where(slack_uid: @slack_ids)
+      # Leaderboard messages stored for other users can mention the subject as <@SLACK_ID>.
+      mentions = @slack_ids.map { |id| table("sailors_log_leaderboards").where("message LIKE ?", "%<@#{ActiveRecord::Base.sanitize_sql_like(id)}>%") }
+      @scopes["sailors_log_leaderboards"] = [ table("sailors_log_leaderboards").where(slack_uid: @slack_ids), *mentions ].reduce(:or)
+      @scopes["oauth_access_grants"] = table("oauth_access_grants").where(resource_owner_id: @user_ids)
+      @scopes["oauth_access_tokens"] = table("oauth_access_tokens").where(resource_owner_id: @user_ids)
       @scopes["mailkick_subscriptions"] = table("mailkick_subscriptions").where(subscriber_type: "User", subscriber_id: @user_ids)
+      # Flipper stores actor gates as "User;<id>" strings.
       @scopes["flipper_gates"] = table("flipper_gates").where(key: "actors", value: @user_ids.map { |id| "User;#{id}" })
       @scopes["notable_requests"] = table("notable_requests").where(user_type: "User", user_id: @user_ids)
+      # Query stats have no user column, so this starts empty and
+      # build_version_inventory adds rows whose query text holds an identifier.
       @scopes["pghero_query_stats"] = table("pghero_query_stats").none
 
       @import_ids = @scopes.fetch("heartbeat_import_runs").pluck(:id)

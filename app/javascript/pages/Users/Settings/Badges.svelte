@@ -18,6 +18,7 @@
     badges: {
       general_badge_url: string;
       project_badge_base_url?: string | null;
+      // repo_path is the badge path: "repo/<owner>/<name>" or "project/<name>".
       projects: Array<{ display_name: string; repo_path: string }>;
       markscribe_template: string;
       markscribe_reference_url: string;
@@ -29,6 +30,9 @@
     };
     allow_public_stats_lookup: boolean;
   };
+
+  // Matches MAX_LISTED_PROJECTS in Api::V1::BadgesController.
+  const MAX_BADGE_PROJECTS = 20;
 
   let { badge_themes, badges, allow_public_stats_lookup }: Props = $props();
 
@@ -42,9 +46,6 @@
   let selectedProjects = $state(
     untrack(() => badges.projects.slice(0, 1).map((p) => p.display_name)),
   );
-
-  // Matches MAX_LISTED_PROJECTS in Api::V1::BadgesController.
-  const MAX_BADGE_PROJECTS = 20;
 
   // One project keeps its own badge path; several are joined with commas,
   // like the dashboard's project filter.

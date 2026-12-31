@@ -2,6 +2,7 @@
   import { page, router } from "@inertiajs/svelte";
   import { untrack } from "svelte";
   import { Icon, ArrowLeft } from "svelte-hero-icons";
+  import Button from "../../components/Button.svelte";
   import TwoChoiceLayout from "./components/TwoChoiceLayout.svelte";
   import TwoChoiceCard from "./components/TwoChoiceCard.svelte";
   import LinkScreen from "./LinkScreen.svelte";
@@ -10,17 +11,7 @@
   import Finish from "./Finish.svelte";
   import { popIn } from "./transitions";
 
-  type Step =
-    | "welcome"
-    | "install-programs"
-    | "codespaces-link"
-    | "vscode-steps"
-    | "vscode-download"
-    | "terminal-choice"
-    | "terminal-command"
-    | "finish";
-
-  const STEPS = new Set<Step>([
+  const STEPS = [
     "welcome",
     "install-programs",
     "codespaces-link",
@@ -29,7 +20,20 @@
     "terminal-choice",
     "terminal-command",
     "finish",
-  ]);
+  ] as const;
+  type Step = (typeof STEPS)[number];
+
+  // Where Back goes when this visit started on a deep link. Steps reached
+  // from two places go back to the choice they have in common.
+  const PREVIOUS_STEP: Partial<Record<Step, Step>> = {
+    "install-programs": "welcome",
+    "codespaces-link": "install-programs",
+    "vscode-download": "install-programs",
+    "vscode-steps": "install-programs",
+    "terminal-choice": "welcome",
+    "terminal-command": "terminal-choice",
+    finish: "welcome",
+  };
 
   interface Props {
     current_user_api_key: string;
@@ -54,14 +58,31 @@
   function stepFromUrl(url: string): Step {
     const query = url.split("?")[1] ?? "";
     const value = new URLSearchParams(query).get("step") as Step | null;
-    return value && STEPS.has(value) ? value : initialStep;
+    return value && STEPS.includes(value) ? value : initialStep;
   }
 
   const step = $derived(stepFromUrl(page.url));
 
-  function goToStep(next: Step) {
+  function pushStep(next: Step, fromWizard: boolean) {
     const url = next === initialStep ? "/setup" : `/setup?step=${next}`;
-    router.push({ url, preserveState: true, preserveScroll: true });
+    router.push({
+      url,
+      // Kept in this history entry so Back knows the entry before it is a
+      // wizard step, even after the browser's own back and forward buttons.
+      props: (props) => ({ ...props, came_from_setup_step: fromWizard }),
+      preserveState: true,
+      preserveScroll: true,
+    });
+  }
+
+  const goToStep = (next: Step) => pushStep(next, true);
+
+  function goBack() {
+    if (page.props.came_from_setup_step) {
+      window.history.back();
+    } else {
+      pushStep(PREVIOUS_STEP[step] ?? initialStep, false);
+    }
   }
 </script>
 
@@ -75,14 +96,15 @@
 ></div>
 
 {#if step !== initialStep}
-  <button
+  <Button
     type="button"
-    onclick={() => window.history.back()}
+    unstyled
+    onclick={goBack}
     class="fixed top-4 left-4 z-10 flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-secondary transition-colors hover:text-surface-content sm:top-6 sm:left-6"
   >
     <Icon src={ArrowLeft} size="18" />
     Back
-  </button>
+  </Button>
 {/if}
 
 <div class="mx-auto max-w-3xl py-6 sm:py-10">
@@ -174,6 +196,8 @@
           onDone={() => goToStep("finish")}
         />
       {:else if step === "finish"}
+        <!-- Hardware programs link here with skip_setup_flow because their
+             members do not need an editor yet. -->
         <Finish
           returnUrl={return_url}
           returnButtonText={return_button_text}
