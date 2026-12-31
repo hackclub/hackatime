@@ -35,11 +35,12 @@ This installs `xcode-hackatime`, a background agent that tracks your Xcode codin
 
 ## Step 4: Let Hackatime see Xcode
 
-To track things like what line you're on, xcode-hackatime uses macOS's Accessibility APIs, which need your permission. A window opens after the install to help you through it, and closes by itself once tracking starts. The steps depend on your macOS version, which you can check in **Apple menu → About This Mac**.
+To track things like what line you're on, xcode-hackatime uses macOS's Accessibility APIs, which need your permission. A window opens after the install to help you through it, and closes by itself once tracking starts. Pick your macOS version below. You can check it in **Apple menu → About This Mac**.
 
 If you already gave permission before updating to macOS 27.3, it still works and you can skip this step.
 
-### macOS 27.3 and later
+<Tabs inline>
+<Tab title="macOS 27.3 and later">
 
 Press **Open System Settings** in the window, or go to **System Settings → Privacy & Security → System & App Protection Override** yourself.
 
@@ -65,11 +66,15 @@ Then change **Ask First** to **Always** next to Xcode and enter your password ag
 <img src={alwaysLight.src} width={460} alt="xcode-hackatime settings with Xcode set to Always" data-docs-theme="light" />
 <img src={alwaysDark.src} width={460} alt="xcode-hackatime settings with Xcode set to Always" data-docs-theme="dark" />
 
-### Earlier macOS versions
+</Tab>
+<Tab title="Earlier macOS versions">
 
 Go to **System Settings → Privacy & Security → Accessibility** and turn on **xcode-hackatime**. On macOS 27.0 to 27.2, the page is called **Device Control and Data Access** instead.
 
 ![Screenshot of "One step to start tracking Xcode" window](./images/xcode-onboarding.png)
+
+</Tab>
+</Tabs>
 
 ## Troubleshooting
 
