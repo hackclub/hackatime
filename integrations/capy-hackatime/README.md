@@ -21,3 +21,11 @@ On a paired device, the plugin also reads `api_key` and `api_url` from your exis
 A heartbeat is sent when a run starts, when you prompt Capy, before and after each tool call, and when a turn ends. Heartbeats are marked as `ai coding` with the editor set to `capy` and include file paths (or `Capy` for non-file tools), project name, branch, thread session ID, operating system, machine name and timestamp. File contents, prompts, shell commands and command output are not sent.
 
 If `include_only_with_project_file = true` is set in `~/.wakatime.cfg`, only repositories containing a `.wakatime-project` file are tracked.
+
+Heartbeat requests time out after two seconds. If Hackatime cannot be reached, the plugin pauses sending for 60 seconds so Capy tool calls are not slowed down.
+
+## Tests
+
+```sh
+node --test integrations/capy-hackatime/lib.test.ts
+```

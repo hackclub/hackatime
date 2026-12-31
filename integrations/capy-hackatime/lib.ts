@@ -1,11 +1,18 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { lstatSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { basename, join, resolve } from "node:path";
 
 export const DEFAULT_API_URL = "https://hackatime.hackclub.com/api/hackatime/v1";
-export const PLUGIN_VERSION = "1.0.0";
+export const PLUGIN_VERSION = "1.0.1";
+export const REQUEST_TIMEOUT_MS = 2000;
+export const LOGIN_SHELL_TIMEOUT_MS = 1500;
+export const FAILURE_COOLDOWN_MS = 60_000;
+const FAILURE_STATE_FILE = "heartbeat-failure.json";
+const PROJECT_FILE_MAX_BYTES = 4096;
+const PROJECT_NAME_MAX_LENGTH = 255;
 
 export interface HookContext {
+  pluginDataDir?: string;
   repoDir?: string;
   threadId?: string;
   rootThreadId?: string;
@@ -122,7 +129,7 @@ export async function readLoginShellEnv(ctx: HookContext): Promise<WakatimeSetti
     const result = await ctx.exec(
       "bash",
       ["-lc", 'printf "%s\\n%s" "${HACKATIME_API_KEY:-}" "${HACKATIME_API_URL:-}"'],
-      { timeoutMs: 3000 },
+      { timeoutMs: LOGIN_SHELL_TIMEOUT_MS },
     );
     if (result.exitCode !== 0) return {};
 
@@ -163,19 +170,30 @@ export function projectFile(repoDir?: string): string | undefined {
   return join(repoDir, ".wakatime-project");
 }
 
+function regularFile(file: string): boolean {
+  try {
+    return lstatSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
 export function hasProjectFile(repoDir?: string): boolean {
   const file = projectFile(repoDir);
-  return file ? existsSync(file) : false;
+  return file ? regularFile(file) : false;
 }
 
 export function resolveProject(repoDir?: string): string | undefined {
   if (!repoDir) return undefined;
 
   const file = projectFile(repoDir);
-  if (file && existsSync(file)) {
+  if (file) {
     try {
-      const name = readFileSync(file, "utf8").split(/\r?\n/)[0]?.trim();
-      if (name) return name;
+      const stat = lstatSync(file);
+      if (stat.isFile() && stat.size <= PROJECT_FILE_MAX_BYTES) {
+        const name = readFileSync(file, "utf8").split(/\r?\n/)[0]?.trim();
+        if (name) return name.slice(0, PROJECT_NAME_MAX_LENGTH);
+      }
     } catch {
       // Fall through to the repository folder name.
     }
@@ -250,12 +268,53 @@ export function buildHeartbeat(event: HookEvent, ctx: HookContext, now = Date.no
   };
 }
 
+function failureStatePath(ctx: HookContext): string | undefined {
+  return ctx.pluginDataDir ? join(ctx.pluginDataDir, FAILURE_STATE_FILE) : undefined;
+}
+
+function coolingDown(ctx: HookContext, now: number): boolean {
+  const path = failureStatePath(ctx);
+  if (!path) return false;
+
+  try {
+    const state = JSON.parse(readFileSync(path, "utf8"));
+    return typeof state?.until === "number" && state.until > now;
+  } catch {
+    return false;
+  }
+}
+
+function recordFailure(ctx: HookContext, now: number): void {
+  const path = failureStatePath(ctx);
+  if (!path) return;
+
+  try {
+    writeFileSync(path, JSON.stringify({ until: now + FAILURE_COOLDOWN_MS }));
+  } catch {
+    // Tracking must not fail if the state file cannot be written.
+  }
+}
+
+function clearFailure(ctx: HookContext): void {
+  const path = failureStatePath(ctx);
+  if (!path) return;
+
+  try {
+    unlinkSync(path);
+  } catch {
+    // Missing state file is fine.
+  }
+}
+
 export async function reportHeartbeat(event: HookEvent, ctx: HookContext, deps: ReportDeps = {}): Promise<boolean> {
+  const now = deps.now ?? Date.now();
+  if (coolingDown(ctx, now)) return false;
+
   const config = await resolveConfig(ctx, deps);
   if (!config) return false;
   if (config.includeOnlyWithProjectFile && !hasProjectFile(ctx.repoDir)) return false;
 
-  const heartbeat = buildHeartbeat(event, ctx, deps.now);
+  const heartbeat = buildHeartbeat(event, ctx, now);
   const fetchImpl = deps.fetch ?? (fetch as unknown as FetchLike);
 
   try {
@@ -267,14 +326,19 @@ export async function reportHeartbeat(event: HookEvent, ctx: HookContext, deps: 
         "User-Agent": `capy-hackatime/${PLUGIN_VERSION}`,
       },
       body: JSON.stringify(heartbeat),
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
 
     if (!response.ok) {
+      recordFailure(ctx, now);
       console.warn(`hackatime: heartbeat failed with status ${response.status}`);
+      return false;
     }
-    return response.ok;
+
+    clearFailure(ctx);
+    return true;
   } catch (error) {
+    recordFailure(ctx, now);
     const message = error instanceof Error ? error.message : String(error);
     console.warn(`hackatime: heartbeat failed: ${message}`);
     return false;

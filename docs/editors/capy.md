@@ -45,6 +45,8 @@ File contents, prompts, shell commands and command output are not sent.
 
 If `include_only_with_project_file = true` is set in `~/.wakatime.cfg`, the plugin only sends heartbeats for repositories that contain a `.wakatime-project` file.
 
+Heartbeat requests time out after two seconds. If Hackatime cannot be reached, the plugin pauses sending for 60 seconds so Capy tool calls are not slowed down.
+
 ## Troubleshooting
 
 - **No time is showing up:** Make sure `HACKATIME_API_KEY` is set as a personal environment variable for the Capy project, or that `~/.wakatime.cfg` has your key on a paired device. On a paired device, also check the plugin's hooks are approved in **Settings → Devices**.
