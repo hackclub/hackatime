@@ -1,5 +1,7 @@
 services:
   web: &web
+    # Shared by web and portal, so the portal never needs its own build.
+    image: hackatime-dev
     build:
       context: .
       dockerfile: Dockerfile.dev
@@ -33,8 +35,11 @@ services:
       - DATABASE_URL=postgres://postgres:secureorpheus123@db:5432/app_development
       - TEST_DATABASE_URL=postgres://postgres:secureorpheus123@db:5432/app_test
       - PUBLIC_URL=${PUBLIC_URL:-}
+    # Emptied on every start, so a PID file left by a killed server cannot block the next one.
+    tmpfs:
+      - /run
     entrypoint: []
-    command: ["bin/rails", "server", "-b", "0.0.0.0", "-p", "3000", "-P", "/tmp/portal-server.pid"]
+    command: ["bin/rails", "server", "-b", "0.0.0.0", "-p", "3000", "-P", "/run/portal-server.pid"]
 
   db:
     image: postgres:18
@@ -49,6 +54,8 @@ services:
       interval: 2s
       timeout: 5s
       retries: 15
+      start_period: 30s
+      start_interval: 250ms
     ports:
       - "5432:5432"
 

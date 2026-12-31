@@ -8,9 +8,9 @@ if ! sudo docker info >/dev/null 2>&1; then
     amp orb service start docker-daemon --command 'sudo dockerd'
   fi
 
-  for _ in $(seq 1 8); do
+  for _ in $(seq 1 80); do
     sudo docker info >/dev/null 2>&1 && break
-    sleep 1
+    sleep 0.1
   done
 fi
 
@@ -19,10 +19,10 @@ sudo docker compose up -d
 
 # The portal generates js_from_routes helpers on boot, which corrupts them if
 # the web entrypoint is still generating them.
-for _ in $(seq 1 600); do
-  [ "$(sudo docker compose exec -T web cat /proc/1/comm 2>/dev/null)" = sleep ] && break
-  sleep 1
+web_pid="$(sudo docker inspect --format '{{ .State.Pid }}' "$(sudo docker compose ps -q web)")"
+while [ -e "/proc/$web_pid" ] && [ "$(cat "/proc/$web_pid/comm")" != sleep ]; do
+  sleep 0.05
 done
-[ "$(sudo docker compose exec -T web cat /proc/1/comm)" = sleep ]
+[ "$(cat "/proc/$web_pid/comm")" = sleep ]
 
 amp orb services ensure

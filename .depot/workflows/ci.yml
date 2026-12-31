@@ -188,6 +188,74 @@ jobs:
           push: true
           tags: ghcr.io/${{ github.repository }}:${{ github.sha }}
 
+  # Runs .agents/setup and publishes what it leaves behind, which a cold Amp orb
+  # restores instead of doing the same work. See .agents/orb-state.
+  publish_orb_state:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: depot-ubuntu-24.04-4
+    # GHCR_TOKEN is only available to production jobs on main.
+    environment: production
+    permissions:
+      contents: read
+    concurrency:
+      group: publish-orb-state
+      cancel-in-progress: true
+    timeout-minutes: 30
+    env:
+      # The packed files keep their absolute paths, so use the path orbs use.
+      ORB_REPO: /home/user/workspace/repo
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up ORAS
+        uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
+
+      # Start from no Docker data, with the Docker release that orbs have, and let
+      # dockerd run its own containerd as it does there.
+      - name: Start an empty Docker daemon
+        run: |
+          sudo install -m 0755 -d /etc/apt/keyrings
+          sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+          echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" |
+            sudo tee /etc/apt/sources.list.d/docker.list
+          sudo apt-get update
+          sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+          # The runner has no systemd, and /var/lib/docker is a mounted disk, so
+          # stop dockerd directly and empty the directory instead of removing it.
+          sudo pkill -x dockerd
+          timeout 60 sh -c 'while pgrep -x dockerd >/dev/null; do sleep 1; done'
+          sudo find /var/lib/docker -mindepth 1 -delete
+          sudo rm -f /etc/docker/daemon.json
+          sudo sh -c 'setsid dockerd >/var/log/orb-dockerd.log 2>&1 &'
+          timeout 60 sh -c 'until sudo docker info >/dev/null 2>&1; do sleep 1; done'
+
+      - name: Run orb setup
+        run: |
+          sudo mkdir -p "$ORB_REPO"
+          sudo chown "$(id -u):$(id -g)" "$ORB_REPO"
+          cp -a . "$ORB_REPO"
+          cd "$ORB_REPO"
+          .agents/setup
+
+      - name: Pack the result
+        run: |
+          sudo "$ORB_REPO/.agents/orb-state" pack "$RUNNER_TEMP/orb-state"
+          du -sh "$RUNNER_TEMP/orb-state"
+
+      - name: Publish to GitHub Container Registry
+        env:
+          # A classic personal access token, for the same reason as in publish_image.
+          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
+        run: |
+          cd "$RUNNER_TEMP/orb-state"
+          echo "$GHCR_TOKEN" | oras login ghcr.io --username "${{ github.actor }}" --password-stdin
+          oras push "ghcr.io/${{ github.repository }}:orb-state" \
+            --artifact-type application/vnd.hackatime.orb-state \
+            --annotation "org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}" \
+            *
+
   test:
     runs-on: depot-ubuntu-24.04-4
 
