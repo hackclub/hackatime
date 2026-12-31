@@ -102,6 +102,12 @@ CI runs on [Depot CI](https://depot.dev/docs/ci/overview), not GitHub Actions. W
 - **Reset test database**: `docker compose exec web env RAILS_ENV=test bin/rails db:drop db:create db:schema:load`
 - **Cleanup**: Run commands with the `--remove-orphans` flag to remove unused containers and images
 
+### Amp orb setup
+
+A cold orb restores what `.agents/setup` left behind on `main` instead of building it again. The `publish_orb_state` CI job publishes that state to GHCR, and `.agents/orb-state` packs and restores it. Setup then does only what your branch changed, and sets up from scratch if it cannot restore.
+
+The published state leaves out large files that orbs do not use: Playwright's Chromium, source maps in `node_modules` and the Chinese and Japanese fonts. Browser tests use the orb's own Chrome, through `CHROME_BIN` in `.env`. Extend `OMITTED` in `.agents/orb-state` when a new dependency adds more.
+
 ### Amp portal server
 
 The Amp portal runs Rails in the dedicated `portal` Compose profile while the `web` container remains available for commands. Keep the portal process attached to `docker compose up`; do not change it back to `docker compose exec`, because stopping the outer exec process can orphan Puma inside the container. Use `amp orb service restart hackatime` after changing the portal service configuration.

@@ -1,4 +1,9 @@
-FROM ruby:4.0.10
+FROM oven/bun:1.4-slim AS bun
+
+FROM ruby:4.0.10-slim
+
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+RUN ln -s bun /usr/local/bin/bunx
 
 # Install system dependencies including Node.js
 RUN apt-get update -qq && \
@@ -6,6 +11,7 @@ RUN apt-get update -qq && \
     build-essential \
     fontconfig \
     git \
+    libffi-dev \
     libpq-dev \
     libyaml-dev \
     postgresql-client \
@@ -14,13 +20,8 @@ RUN apt-get update -qq && \
     curl \
     tar \
     nodejs \
-    npm \
     woff2 \
     && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives
-
-# Install Bun
-RUN curl -fsSL https://bun.sh/install | bash && \
-    mv ~/.bun/bin/bun /usr/local/bin/
 
 # Set working directory
 WORKDIR /app
@@ -28,8 +29,9 @@ WORKDIR /app
 # Install npm dependencies for Vite.
 COPY package.json bun.lock bunfig.toml ./
 COPY patches patches
-RUN bun install && \
-    bun x playwright install --with-deps --only-shell chromium && \
+RUN bun install --frozen-lockfile && \
+    rm -rf /root/.bun/install/cache
+RUN bun x playwright install --with-deps --only-shell chromium && \
     rm -rf /var/lib/apt/lists/* /var/cache/apt/archives
 
 # Make Spline Sans available to librsvg/libvips via fontconfig. Pango does not
@@ -42,12 +44,14 @@ RUN cp /app/node_modules/@fontsource-variable/spline-sans/files/spline-sans-lati
 
 # Install application dependencies
 COPY Gemfile Gemfile.lock ./
-RUN bundle install
+RUN bundle install && \
+    rm -rf /usr/local/bundle/cache /root/.bundle/cache
 
 # Rebuild native extensions for default gems that ship without compiled
 # extensions in the base image. Without this, Bundler floods every command
 # with "Source locally installed gems is ignoring..." warnings.
-RUN gem pristine --extensions json erb bigdecimal rdoc
+RUN gem pristine --extensions json erb bigdecimal rdoc && \
+    rm -rf /root/.cache/gem
 
 # The base image can ship rdoc in the default gem path with a rubygems plugin
 # that auto-loads on every gem/bundler invocation. The Gemfile also resolves
@@ -63,7 +67,8 @@ ENTRYPOINT ["entrypoint.dev.sh"]
 # Global git safeguards
 RUN git config --system http.timeout 30 && \
     git config --system http.lowSpeedLimit 1000 && \
-    git config --system http.lowSpeedTime 10
+    git config --system http.lowSpeedTime 10 && \
+    git config --system --add safe.directory /app
 EXPOSE 3000
 EXPOSE 33149
 
