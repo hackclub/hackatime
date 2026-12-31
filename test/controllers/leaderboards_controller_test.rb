@@ -7,6 +7,7 @@ class LeaderboardsControllerTest < ActionDispatch::IntegrationTest
 
   teardown do
     Rails.cache.clear
+    PrivateExtension.load
   end
 
   test "index renders with correct period_type and scope props" do
@@ -149,7 +150,58 @@ class LeaderboardsControllerTest < ActionDispatch::IntegrationTest
     assert_inertia_props lost_ai_time: false
   end
 
+  test "a private extension can add a column for the viewers it chooses" do
+    allowed = create_user(username: "lb_column_viewer")
+    other = create_user(username: "lb_no_column_viewer")
+    listed = create_user(username: "lb_column_listed")
+    red = create_user(username: "lb_column_red", trust_level: :red)
+    board = create_boards_for_today(period_type: :daily).first
+    [ listed, red ].each { create(:leaderboard_entry, leaderboard: board, user: it, total_seconds: 300) }
+    load_extension(<<~RUBY)
+      module HackatimeSecrets
+        def self.leaderboard_column?(viewer:) = viewer&.id == #{allowed.id}
+        def self.leaderboard_column(leaderboard:, user_ids:) = { board: leaderboard.id, user_ids: }
+      end
+    RUBY
+
+    sign_in_as(allowed)
+    get leaderboards_path
+    inertia_load_deferred_props "extra_column"
+    assert_equal({ "board" => board.id, "user_ids" => [ listed.id ] }, inertia.props["extra_column"])
+
+    sign_in_as(other)
+    get leaderboards_path
+    assert_not_includes response.body, "extra_column"
+  end
+
+  test "index works when a private extension fails" do
+    board = create_boards_for_today(period_type: :daily).first
+    user = create_user(username: "lb_broken_extension")
+    create(:leaderboard_entry, leaderboard: board, user:, total_seconds: 300)
+    load_extension(<<~RUBY)
+      module HackatimeSecrets
+        def self.leaderboard_column?(viewer:) = true
+        def self.leaderboard_column(**) = raise("boom")
+      end
+    RUBY
+
+    sign_in_as(user)
+    get leaderboards_path
+    inertia_load_deferred_props
+
+    assert_response :success
+    assert_nil inertia.props["extra_column"]
+    assert_equal 1, inertia.props.dig("entries", "total")
+  end
+
   private
+
+  def load_extension(source)
+    Dir.mktmpdir do |directory|
+      File.write(File.join(directory, "init.rb"), source)
+      PrivateExtension.load(directory)
+    end
+  end
 
   def create_user(username:, country_code: nil, leaderboard_shadowbanned: false, admin_level: :default, trust_level: :blue)
     create(:user,

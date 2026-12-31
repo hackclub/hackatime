@@ -57,6 +57,7 @@ class LeaderboardUpdateJob < ApplicationJob
     end
 
     LeaderboardPageCache.warm(leaderboard: board)
+    PrivateExtension.call(:leaderboard_rebuilt)
     Rails.logger.debug "Persisted leaderboard for #{period} with #{board.entries.count} entries"
     board
   end

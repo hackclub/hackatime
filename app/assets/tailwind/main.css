@@ -38,6 +38,14 @@ html {
   font-family: inherit;
 }
 
+/* macOS and iOS system font. Other systems keep the app font. */
+.font-apple-system {
+  font-family:
+    -apple-system, BlinkMacSystemFont, "Spline Sans Variable", "Spline Sans",
+    sans-serif;
+  font-feature-settings: "ss06", "ss07";
+}
+
 .blink {
   animation: blink-anim 1s infinite;
 }

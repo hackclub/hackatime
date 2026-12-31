@@ -1,14 +1,16 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { Deferred, Link } from "@inertiajs/svelte";
+  import { Deferred, Link, usePoll } from "@inertiajs/svelte";
   import { Icon, MagnifyingGlass } from "svelte-hero-icons";
   import Button from "../../components/Button.svelte";
+  import Select from "../../components/Select.svelte";
   import Tabs from "./components/Tabs.svelte";
   import EntriesList from "./components/EntriesList.svelte";
   import type {
     LeaderboardMeta,
     LeaderboardCountry,
     LeaderboardEntriesPayload,
+    LeaderboardExtraColumn,
   } from "../../types";
   import { timeAgo } from "./utils";
   import { settingsProfile } from "../../api";
@@ -23,6 +25,7 @@
     can_view_telescreen,
     lost_ai_time,
     entries,
+    extra_column,
     page_title,
   }: {
     period_type: string;
@@ -34,6 +37,7 @@
     can_view_telescreen: boolean;
     lost_ai_time: boolean;
     entries?: LeaderboardEntriesPayload;
+    extra_column?: LeaderboardExtraColumn | null;
     page_title: string;
   } = $props();
 
@@ -67,6 +71,32 @@
         .toLowerCase()
         .includes(q),
     );
+  });
+
+  let sort = $state("rank");
+  const sortedEntries = $derived.by(() => {
+    if (!extra_column || sort === "rank") return filteredEntries;
+    const { cells } = extra_column;
+    const direction = sort === "highest" ? -1 : 1;
+    return filteredEntries.toSorted((a, b) => {
+      const x = cells[a.user_id]?.value ?? null;
+      const y = cells[b.user_id]?.value ?? null;
+      // People without a value go last in either direction.
+      if (x === null || y === null) return +(x === null) - +(y === null);
+      return (x - y) * direction;
+    });
+  });
+
+  const extraColumnPoll = usePoll(
+    10_000,
+    { only: ["extra_column"] },
+    { autoStart: false, mode: "rest" },
+  );
+  const refreshing = $derived(extra_column?.refreshing ?? false);
+  $effect(() => {
+    if (!refreshing) return;
+    extraColumnPoll.start();
+    return () => extraColumnPoll.stop();
   });
 
   const entryRank = $derived.by(() => {
@@ -151,25 +181,49 @@
             >• Updated {timeAgo(leaderboard.updated_at)}.</span
           >
         {/if}
+        {#if extra_column?.note}
+          <span>• {extra_column.note}</span>
+        {/if}
       </div>
 
       {#if entries && entries.total > 0}
-        <div class="relative w-full sm:w-64 sm:shrink-0">
-          <label for="leaderboard-search" class="sr-only"
-            >Find a leaderboard user</label
-          >
-          <Icon
-            src={MagnifyingGlass}
-            size="16"
-            class="absolute left-3 top-1/2 -translate-y-1/2 text-muted pointer-events-none"
-          />
-          <input
-            id="leaderboard-search"
-            type="search"
-            bind:value={searchQuery}
-            placeholder="Find user"
-            class="h-9 w-full rounded-full border border-surface-200 bg-darkless pl-9 pr-3 text-sm text-surface-content placeholder:text-muted focus:border-primary/60 focus:outline-none focus:ring-2 focus:ring-primary/30 transition-colors"
-          />
+        <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
+          {#if extra_column}
+            <div class="w-full sm:w-44 sm:shrink-0">
+              <label for="leaderboard-sort" class="sr-only"
+                >Sort leaderboard</label
+              >
+              <Select
+                id="leaderboard-sort"
+                bind:value={sort}
+                items={[
+                  { value: "rank", label: "Sort by rank" },
+                  {
+                    value: "highest",
+                    label: `Highest ${extra_column.label}`,
+                  },
+                  { value: "lowest", label: `Lowest ${extra_column.label}` },
+                ]}
+              />
+            </div>
+          {/if}
+          <div class="relative w-full sm:w-64 sm:shrink-0">
+            <label for="leaderboard-search" class="sr-only"
+              >Find a leaderboard user</label
+            >
+            <Icon
+              src={MagnifyingGlass}
+              size="16"
+              class="absolute left-3 top-1/2 -translate-y-1/2 text-muted pointer-events-none"
+            />
+            <input
+              id="leaderboard-search"
+              type="search"
+              bind:value={searchQuery}
+              placeholder="Find user"
+              class="h-9 w-full rounded-full border border-surface-200 bg-darkless pl-9 pr-3 text-sm text-surface-content placeholder:text-muted focus:border-primary/60 focus:outline-none focus:ring-2 focus:ring-primary/30 transition-colors"
+            />
+          </div>
         </div>
       {/if}
     </div>
@@ -196,13 +250,14 @@
         {#snippet children()}
           <EntriesList
             {entries}
-            {filteredEntries}
+            filteredEntries={sortedEntries}
             {entryRank}
             {searchQuery}
             {leaderboard}
             {github_uid_blank}
             {can_view_telescreen}
             {period_type}
+            {extra_column}
           />
         {/snippet}
       </Deferred>

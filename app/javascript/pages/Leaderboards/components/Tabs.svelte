@@ -21,6 +21,7 @@
   const resetEntries = (current: Record<string, unknown>) => ({
     ...current,
     entries: undefined,
+    extra_column: undefined,
   });
 </script>
 
