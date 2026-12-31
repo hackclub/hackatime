@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Link } from "@inertiajs/svelte";
   import CountryFlag from "../../../components/CountryFlag.svelte";
+  import ValueRing from "../../../components/ValueRing.svelte";
   import StreakIcon from "../../../layouts/app/StreakIcon.svelte";
   import type { LeaderboardEntry, LeaderboardExtraCell } from "../../../types";
   import {
@@ -21,13 +22,6 @@
     can_view_telescreen: boolean;
     extraCell?: LeaderboardExtraCell;
   } = $props();
-
-  const extraCellTones = {
-    good: "text-green",
-    warn: "text-yellow",
-    bad: "text-red",
-    muted: "text-muted",
-  };
 
   const theme = $derived(streakTheme(entry.streak_count));
 </script>
@@ -129,39 +123,7 @@
     class="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-3"
   >
     {#if extraCell}
-      <div
-        role="img"
-        aria-label={extraCell.title}
-        title={extraCell.title}
-        class="relative z-20 grid size-8 sm:size-9 shrink-0 place-items-center {extraCellTones[
-          extraCell.tone
-        ]}"
-      >
-        <svg
-          viewBox="0 0 36 36"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="3"
-          class="absolute inset-0 -rotate-90"
-          aria-hidden="true"
-        >
-          <circle cx="18" cy="18" r="16" class="opacity-20" />
-          {#if extraCell.value}
-            <circle
-              cx="18"
-              cy="18"
-              r="16"
-              pathLength="100"
-              stroke-dasharray="{extraCell.value * 100} 100"
-              stroke-linecap="round"
-            />
-          {/if}
-        </svg>
-        <span
-          class="font-apple-system text-xs font-semibold tabular-nums text-surface-content"
-          >{extraCell.text}</span
-        >
-      </div>
+      <ValueRing cell={extraCell} class="relative z-20" />
     {/if}
     <div
       class="shrink-0 font-mono text-xs sm:min-w-24 sm:text-right sm:text-sm text-surface-content font-medium whitespace-nowrap"

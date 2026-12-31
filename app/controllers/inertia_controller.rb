@@ -130,8 +130,16 @@ class InertiaController < ApplicationController
     [
       inertia_link("Admin Management", admin_admin_users_path, active: helpers.current_page?(admin_admin_users_path)),
       inertia_link("Account Deletions", admin_deletion_requests_path, active: helpers.current_page?(admin_deletion_requests_path), badge: pending_count.positive? ? pending_count : nil),
-      inertia_link("All OAuth Apps", admin_oauth_applications_path, active: helpers.current_page?(admin_oauth_applications_path) || request.path.start_with?("/admin/oauth_applications"))
+      inertia_link("All OAuth Apps", admin_oauth_applications_path, active: helpers.current_page?(admin_oauth_applications_path) || request.path.start_with?("/admin/oauth_applications")),
+      *extension_links
     ]
+  end
+
+  def extension_links
+    Array(PrivateExtension.call(:admin_links, viewer: current_user)).map do |link|
+      path = admin_extension_page_path(link[:id])
+      inertia_link(link[:label], path, active: helpers.current_page?(path))
+    end
   end
 
   def inertia_ultraadmin_links

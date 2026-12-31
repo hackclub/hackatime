@@ -20,6 +20,9 @@ class Leaderboard < ApplicationRecord
   def finished_generating? = finished_generating_at.present?
   def period_end_date = start_date
 
+  # People the private extension keeps off this leaderboard.
+  def hidden_user_ids = PrivateExtension.call(:leaderboard_hidden_user_ids, leaderboard: self) || []
+
   def date_range_text
     return "Last 24 hours" unless last_7_days?
     "#{(start_date - 6.days).strftime('%b %d')} - #{start_date.strftime('%b %d, %Y')}"
