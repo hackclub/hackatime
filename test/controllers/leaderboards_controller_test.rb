@@ -174,6 +174,24 @@ class LeaderboardsControllerTest < ActionDispatch::IntegrationTest
     assert_not_includes response.body, "extra_column"
   end
 
+  test "people hidden by a private extension only see themselves" do
+    hidden = create_user(username: "lb_ext_hidden")
+    visible = create_user(username: "lb_ext_visible")
+    board = create_boards_for_today(period_type: :daily).first
+    { hidden => 500, visible => 300 }.each { |user, total_seconds| create(:leaderboard_entry, leaderboard: board, user:, total_seconds:) }
+    load_extension("module HackatimeSecrets; def self.leaderboard_hidden_user_ids(leaderboard:) = [ #{hidden.id} ]; end")
+
+    { visible => [ visible.id ], hidden => [ hidden.id, visible.id ] }.each do |viewer, expected|
+      sign_in_as(viewer)
+      get leaderboards_path
+      inertia_load_deferred_props :default
+      assert_equal expected, inertia.props.dig("entries", "entries").pluck("user_id")
+    end
+
+    get "/api/v1/leaderboard/daily"
+    assert_equal [ [ visible.id, 1 ] ], response.parsed_body["entries"].map { [ it.dig("user", "id"), it["rank"] ] }
+  end
+
   test "index works when a private extension fails" do
     board = create_boards_for_today(period_type: :daily).first
     user = create_user(username: "lb_broken_extension")
