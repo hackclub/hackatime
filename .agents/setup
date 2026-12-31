@@ -138,19 +138,33 @@ if ! cache_matches image "$image_fingerprint" || ! sudo docker image inspect hac
   sudo docker buildx version >/dev/null 2>&1 || install_docker_plugins docker-buildx-plugin
   step "Building the development image"
   sudo docker compose build web
+  # The portal service restarts its container, which would keep the volumes in use.
+  if systemctl is-active --quiet amp-svc-hackatime.service; then
+    amp orb service stop hackatime
+    restart_portal=1
+  fi
   # Docker fills these volumes from the image only when they are empty, so drop
   # any that an older image filled. The database volume is kept.
   sudo docker compose --profile portal down
+  project="$(sudo docker compose config | awk '/^name:/ { print $2 }')"
   for volume in bundle_cache node_modules; do
-    sudo docker volume ls -q --filter "label=com.docker.compose.volume=$volume" | xargs -r sudo docker volume rm
+    sudo docker volume ls -q --filter "label=com.docker.compose.project=$project" \
+      --filter "label=com.docker.compose.volume=$volume" | xargs -r sudo docker volume rm
   done
   printf '%s\n' "$image_fingerprint" > "$cache_dir/image"
+fi
+
+assets_fingerprint="$(fingerprint app/javascript app/assets/tailwind config/routes.rb config/vite.json config/initializers/js_from_routes.rb vite.config.ts svelte.config.js tsconfig.json tsconfig.svelte-check.json package.json bun.lock bunfig.toml)"
+packages_fingerprint="$(fingerprint Gemfile Gemfile.lock patches)"
+if ! cache_matches packages "$packages_fingerprint" || ! cache_matches assets "$assets_fingerprint"; then
+  # The entrypoint installs packages and generates route helpers, but only runs
+  # when the container starts. "sleep" ignores the stop signal, so do not wait.
+  sudo docker compose stop --timeout 1 web
 fi
 
 step "Starting development containers"
 sudo docker compose up -d
 
-assets_fingerprint="$(fingerprint app/javascript app/assets/tailwind config/routes.rb config/vite.json config/initializers/js_from_routes.rb vite.config.ts svelte.config.js tsconfig.json tsconfig.svelte-check.json package.json bun.lock bunfig.toml)"
 database_fingerprint="$(fingerprint db/migrate db/schema.rb db/seeds.rb)"
 # Prints 1 only when the test user is seeded and the test database exists.
 databases_exist="$(sudo docker compose exec -T db psql -U postgres -d app_development -tAc \
@@ -172,6 +186,7 @@ sudo docker compose exec -T web sh -ec '
   test -f node_modules/.installed
   [ -x tmp/chrome/chrome ] || bun x playwright install --only-shell chromium
 '
+printf '%s\n' "$packages_fingerprint" > "$cache_dir/packages"
 
 prepare_assets() {
   step "Building Vite client assets"
@@ -207,5 +222,10 @@ cat > "$HOME/.config/amp/settings.json" <<'EOF'
   "amp.git.commit.ampThread.enabled": false
 }
 EOF
+
+if [ -n "${restart_portal:-}" ]; then
+  step "Restarting the portal"
+  amp orb services ensure
+fi
 
 step "Setup finished"
