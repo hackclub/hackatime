@@ -2,6 +2,15 @@
 title: Xcode
 sidebar: { icon: "/images/editor-icons/xcode-32.webp" }
 ---
+import guideLight from "./images/xcode-guide-light.png";
+import guideDark from "./images/xcode-guide-dark.png";
+import addLight from "./images/xcode-add-light.png";
+import addDark from "./images/xcode-add-dark.png";
+import chooseAppsLight from "./images/xcode-choose-apps-light.png";
+import chooseAppsDark from "./images/xcode-choose-apps-dark.png";
+import alwaysLight from "./images/xcode-always-light.png";
+import alwaysDark from "./images/xcode-always-dark.png";
+
 ![Xcode](../../public/images/editor-icons/xcode-128.png)
 
 Follow these steps to start tracking your coding time in Xcode with Hackatime.
@@ -24,21 +33,57 @@ curl -fsSL https://raw.githubusercontent.com/hackclub/xcode-hackatime/main/insta
 
 This installs `xcode-hackatime`, a background agent that tracks your Xcode coding time (file, line, cursor position, and saves) using your Hackatime config from the setup script. It's super lightweight and uses ~6MB of RAM, so you don't have to worry about battery/RAM usage!
 
-## Step 4: Grant Accessibility permission
+## Step 4: Let Hackatime see Xcode
 
-To track things like what line you're on, we use macOS's Accessibility APIs!
+To track things like what line you're on, xcode-hackatime uses macOS's Accessibility APIs, which need your permission. A window opens after the install to help you through it, and closes by itself once tracking starts. Pick your macOS version below. You can check it in **Apple menu → About This Mac**.
 
-This means that macOS will ask you to allow xcode-hackatime to use them: **System Settings -> Privacy & Security -> Accessibility -> enable `xcode-hackatime`**. You'll probably see a window like this to help you through it:
+If you already gave permission before updating to macOS 27.3, it still works and you can skip this step.
+
+<Tabs inline>
+<Tab title="macOS 27.3 and later">
+
+Press **Open System Settings** in the window, or go to **System Settings → Privacy & Security → System & App Protection Override** yourself.
+
+<img src={guideLight.src} width={380} alt="Let Hackatime see Xcode window listing the four steps to give permission" data-docs-theme="light" />
+<img src={guideDark.src} width={380} alt="Let Hackatime see Xcode window listing the four steps to give permission" data-docs-theme="dark" />
+
+Click **+** under the list and pick **xcode-hackatime**.
+
+<img src={addLight.src} width={320} alt="The + menu under the list with xcode-hackatime under Recently Requested" data-docs-theme="light" />
+<img src={addDark.src} width={320} alt="The + menu under the list with xcode-hackatime under Recently Requested" data-docs-theme="dark" />
+
+macOS warns you that your Mac will not be able to keep your data private and secure. **You can ignore this warning.** macOS shows it for every app that asks for this permission. You're about to pick only Xcode, so xcode-hackatime can't see your other apps.
+
+Click the blue **Choose Apps** button, not **Override System Protections**, which would give access to every app.
+
+<img src={chooseAppsLight.src} width={540} alt="macOS warning with the Override System Protections, Cancel and Choose Apps buttons" data-docs-theme="light" />
+<img src={chooseAppsDark.src} width={540} alt="macOS warning with the Override System Protections, Cancel and Choose Apps buttons" data-docs-theme="dark" />
+
+Click **+**, pick **Xcode**, click **Add** and enter your Mac password.
+
+Then change **Ask First** to **Always** next to Xcode and enter your password again. Tracking doesn't work while it's set to **Ask First**.
+
+<img src={alwaysLight.src} width={460} alt="xcode-hackatime settings with Xcode set to Always" data-docs-theme="light" />
+<img src={alwaysDark.src} width={460} alt="xcode-hackatime settings with Xcode set to Always" data-docs-theme="dark" />
+
+</Tab>
+<Tab title="Earlier macOS versions">
+
+Go to **System Settings → Privacy & Security → Accessibility** and turn on **xcode-hackatime**. On macOS 27.0 to 27.2, the page is called **Device Control and Data Access** instead.
 
 ![Screenshot of "One step to start tracking Xcode" window](./images/xcode-onboarding.png)
 
-That's it - the agent starts at login and follows Xcode automatically!
+</Tab>
+</Tabs>
 
 ## Troubleshooting
 
 <Accordion>
   <AccordionItem title="Not seeing your time?">
     Make sure you completed the [setup page](https://hackatime.hackclub.com/setup) first.
+  </AccordionItem>
+  <AccordionItem title="Window says &quot;Almost there&quot;?">
+    On macOS 27.3 and later, this means Xcode is missing from the list or still set to **Ask First**. Go to **System Settings → Privacy & Security → System & App Protection Override**, click **ⓘ** next to **xcode-hackatime**, add Xcode if it is missing and set it to **Always**.
   </AccordionItem>
   <AccordionItem title="Something not working?">
     Run `~/.wakatime/xcode-hackatime doctor` - it checks every part of the tracking chain and prints a fix for anything broken.
@@ -53,4 +98,4 @@ That's it - the agent starts at login and follows Xcode automatically!
 
 ## Next steps
 
-Once configured, your coding time will automatically appear on your [Hackatime dashboard](https://hackatime.hackclub.com). Happy coding!
+That's it! The agent starts at login and follows Xcode automatically. Your coding time will appear on your [Hackatime dashboard](https://hackatime.hackclub.com). Happy coding!

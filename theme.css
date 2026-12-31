@@ -127,6 +127,43 @@
   font-weight: 600;
 }
 
+/* Show inline tabs as a filled switcher. Blume's own strip is small muted text
+   that is easy to miss when the tabs hold a page's main steps. */
+blume-tabs > .not-prose [role="tablist"] {
+  gap: 0.25rem;
+  padding: 0.25rem;
+  border: 1px solid var(--blume-border);
+  border-radius: 0.75rem;
+  background: var(--blume-muted);
+}
+
+blume-tabs > .not-prose [role="tab"] {
+  flex: 1;
+  justify-content: center;
+  margin: 0;
+  padding: 0.625rem 0.75rem;
+  border: 0;
+  border-radius: 0.5rem;
+  color: var(--blume-foreground);
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+blume-tabs > .not-prose [role="tab"]:hover {
+  background: color-mix(in srgb, var(--blume-foreground) 10%, transparent);
+}
+
+blume-tabs > .not-prose [role="tab"][aria-selected="true"] {
+  background: var(--blume-accent);
+  color: var(--blume-accent-foreground);
+}
+
+/* The strip scrolls sideways, which would clip an outline outside the tab. */
+blume-tabs > .not-prose [role="tab"]:focus-visible {
+  outline-offset: -4px;
+}
+
 /* Give landing-page links a strong visual identity without sacrificing
    semantic links or keyboard navigation. */
 [data-blume-card] {
