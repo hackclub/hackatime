@@ -50,6 +50,8 @@ After installing, you will need to grab your Hackatime API key and paste it into
 
 ## If something goes wrong
 
+**Getting an error from the plugin about a JSON parse error?** You may have to add a trailing slash to your API URL in the plugin's preferences window.
+
 **Can't see your time?** Go back to the [setup page](https://hackatime.hackclub.com/setup) and try again.
 
 **Plugin not working?** Close Unity and open it again. Or reinstall it using a different method listed on this page: **[Unity Hackatime Plugin](https://github.com/Daniel-Geo/unity-hackatime)**
