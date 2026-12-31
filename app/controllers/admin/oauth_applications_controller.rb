@@ -1,6 +1,6 @@
 class Admin::OauthApplicationsController < Admin::BaseController
   before_action -> { require_admin_level!(:superadmin) }
-  before_action :set_application, only: [ :show, :edit, :update, :toggle_verified, :rotate_secret ]
+  before_action :set_application, only: [ :show, :edit, :update, :toggle_verified, :rotate_secret, :revoke_api_keys ]
 
   def index
     @applications = OauthApplication.includes(:owner).order(created_at: :desc)
@@ -42,6 +42,11 @@ class Admin::OauthApplicationsController < Admin::BaseController
     redirect_to admin_oauth_application_path(@application)
   end
 
+  def revoke_api_keys
+    count = @application.api_keys.delete_all
+    redirect_to admin_oauth_application_path(@application), notice: "revoked #{count} API #{"key".pluralize(count)}."
+  end
+
   private
 
   def inertia_layout_props = super.merge(full_width: true)
@@ -69,7 +74,15 @@ class Admin::OauthApplicationsController < Admin::BaseController
         owned_by_current_user: owner == current_user,
         owner: owner && { id: owner.id, display_name: owner.display_name, avatar_url: owner.avatar_url,
                           can_impersonate: current_user.can_impersonate?(owner) }),
+      api_keys: api_key_usage,
       secret: flash[:application_secret].presence }
+  end
+
+  def api_key_usage
+    keys = @application.api_keys
+    last_used_at = keys.maximum(:last_used_at)
+    { issued: keys.count, used_last_week: keys.where(last_used_at: 1.week.ago..).count,
+      last_used_at: last_used_at&.strftime("%B %d, %Y at %I:%M %p") }
   end
 
   def edit_props

@@ -12,126 +12,220 @@ cache_matches() {
   [ -f "$cache_dir/$1" ] && [ "$(cat "$cache_dir/$1")" = "$2" ]
 }
 
-gh_min_version="2.97.0"
-gh_version="$(/usr/bin/gh --version 2>/dev/null | awk 'NR == 1 { print $3 }' || true)"
-if [ -z "$gh_version" ] || ! dpkg --compare-versions "$gh_version" ge "$gh_min_version"; then
-  echo "==> Installing GitHub CLI from its official repository"
-  keyring="$(mktemp)"
-  curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o "$keyring"
-  sudo install -m 0755 -d /etc/apt/keyrings /etc/apt/sources.list.d
-  sudo install -m 0644 "$keyring" /etc/apt/keyrings/githubcli-archive-keyring.gpg
-  rm -f "$keyring"
-  echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" |
-    sudo tee /etc/apt/sources.list.d/github-cli.list >/dev/null
-  sudo apt-get update
-  sudo apt-get install -y gh
-fi
+step() {
+  echo "==> [${SECONDS}s] $*"
+}
 
-docker_packages=()
-if ! command -v docker >/dev/null 2>&1; then
-  docker_packages+=(docker-ce docker-ce-cli containerd.io)
-fi
-if ! sudo docker buildx version >/dev/null 2>&1; then
-  docker_packages+=(docker-buildx-plugin)
-fi
-if ! sudo docker compose version >/dev/null 2>&1; then
-  docker_packages+=(docker-compose-plugin)
-fi
-
-if [ "${#docker_packages[@]}" -gt 0 ]; then
-  echo "==> Installing missing Docker components: ${docker_packages[*]}"
+add_docker_repository() {
   sudo install -m 0755 -d /etc/apt/keyrings
   sudo curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
   sudo chmod a+r /etc/apt/keyrings/docker.asc
   echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian $(. /etc/os-release && echo "$VERSION_CODENAME") stable" |
     sudo tee /etc/apt/sources.list.d/docker.list >/dev/null
+}
+
+# Orbs have shipped a GitHub CLI that was too old. Replace it only when it is.
+gh_min_version="2.97.0"
+gh_version="$(gh --version 2>/dev/null | awk 'NR == 1 { print $3 }' || true)"
+if [ -z "$gh_version" ] || ! dpkg --compare-versions "$gh_version" ge "$gh_min_version"; then
+  step "Installing GitHub CLI from its official repository"
+  sudo install -m 0755 -d /etc/apt/keyrings
+  sudo curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /etc/apt/keyrings/githubcli-archive-keyring.gpg
+  sudo chmod a+r /etc/apt/keyrings/githubcli-archive-keyring.gpg
+  echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" |
+    sudo tee /etc/apt/sources.list.d/github-cli.list >/dev/null
   sudo apt-get update
-  sudo apt-get install -y "${docker_packages[@]}"
+  sudo apt-get install -y gh
+  # The orb's own copy is here, and comes first on the PATH.
+  sudo ln -sf /usr/bin/gh /usr/local/bin/gh
+fi
+
+if ! command -v docker >/dev/null 2>&1; then
+  step "Installing Docker"
+  add_docker_repository
+  sudo apt-get update
+  sudo apt-get install -y docker-ce docker-ce-cli containerd.io
 fi
 
 setup_user="$(id -un)"
 getent group docker >/dev/null || sudo groupadd --system docker
 if ! id -nG "$setup_user" | tr ' ' '\n' | grep -Fqx docker; then
-  echo "==> Granting $setup_user access to Docker"
+  step "Granting $setup_user access to Docker"
   sudo usermod -aG docker "$setup_user"
 fi
 
-if ! sudo docker info >/dev/null 2>&1; then
-  echo "==> Starting Docker"
+if [ ! -f .env ]; then
+  step "Creating local environment file"
+  cp -- .env.example .env
+fi
+
+docker_running() {
+  sudo docker info >/dev/null 2>&1
+}
+
+start_docker() {
+  step "Starting Docker"
   if systemctl cat amp-svc-docker-daemon.service >/dev/null 2>&1; then
     amp orb service restart docker-daemon
   else
     amp orb service start docker-daemon --command 'sudo dockerd'
   fi
 
-  for _ in $(seq 1 30); do
-    sudo docker info >/dev/null 2>&1 && break
-    sleep 1
+  for _ in $(seq 1 300); do
+    docker_running && return
+    sleep 0.1
   done
-  sudo docker info >/dev/null
+  return 1
+}
+
+# A cold orb has no Docker data. Fill it with the state that main last published
+# (see .depot/workflows/ci.yml); the steps below then only do what has changed.
+if [ ! -f "$cache_dir/image" ] && ! docker_running &&
+  [ -z "$(sudo find /var/lib/docker/volumes -mindepth 1 -maxdepth 1 -type d 2>/dev/null)" ]; then
+  step "Restoring the published environment"
+  # Keep restored files in memory until setup ends, because writing them out as
+  # they arrive takes CPU time from unpacking.
+  writeback="$(sudo sysctl vm.dirty_background_ratio vm.dirty_ratio | tr -d ' ')"
+  # shellcheck disable=SC2064,SC2086 # expand now, into two arguments
+  trap "sudo sysctl -q $(echo $writeback)" EXIT
+  sudo sysctl -q vm.dirty_background_ratio=60 vm.dirty_ratio=80
+  while read -r ready; do
+    case "$ready" in
+      docker) start_docker || true ;;
+      database) sudo docker compose up -d db || true ;;
+    esac
+  done < <(sudo .agents/orb-state restore)
+  if wait "$!" && { docker_running || start_docker; }; then
+    sudo chown -R "$(id -u):$(id -g)" "$cache_dir"
+  else
+    step "Could not restore it; setting up from scratch"
+    # A running container would keep its files mounted after Docker stops.
+    sudo docker ps -q | xargs -r sudo docker kill || true
+    amp orb service stop docker-daemon || true
+    sudo rm -rf /var/lib/docker "$cache_dir" tmp/build-stamps tmp/cache
+    mkdir -p "$cache_dir"
+  fi
 fi
 
-if [ ! -f .env ]; then
-  echo "==> Creating local environment file"
-  cp -- .env.example .env
+docker_running || start_docker
+
+# The entrypoint installs whatever newer lockfiles add, so only these files need
+# a new image.
+image_fingerprint="$(fingerprint Dockerfile.dev entrypoint.dev.sh)"
+
+install_docker_plugins() {
+  step "Installing $*"
+  add_docker_repository
+  sudo apt-get update
+  sudo apt-get install -y "$@"
+}
+
+if ! sudo docker compose version >/dev/null 2>&1; then
+  install_docker_plugins docker-compose-plugin
 fi
 
-container_fingerprint="$(fingerprint Dockerfile.dev docker-compose.yml entrypoint.dev.sh Gemfile Gemfile.lock package.json bun.lock bunfig.toml)"
-if cache_matches containers "$container_fingerprint"; then
-  echo "==> Starting existing development containers"
-  sudo docker compose up -d
-else
-  echo "==> Building and starting development containers"
-  sudo docker compose up -d --build
-  printf '%s\n' "$container_fingerprint" > "$cache_dir/containers"
+# The browser tests can use the Chrome that comes with the orb. Published state
+# leaves Playwright's own copy out, because it would be a quarter of the download.
+orb_chrome="$(find "$HOME/.agent-browser/browsers" -mindepth 1 -maxdepth 1 -name 'chrome-*' 2>/dev/null | sort -V | tail -1 || true)"
+if [ -n "$orb_chrome" ] && [ ! -x tmp/chrome/chrome ]; then
+  sudo cp -al "$orb_chrome" tmp/chrome
+fi
+if [ -x tmp/chrome/chrome ] && ! grep -q '^CHROME_BIN=' .env; then
+  printf '\nCHROME_BIN=/app/tmp/chrome/chrome\n' >> .env
 fi
 
-# The entrypoint generates js_from_routes helpers, which corrupts them if
-# another generator runs at the same time, then execs the container command.
-echo "==> Waiting for the web container entrypoint to finish"
-for _ in $(seq 1 600); do
-  [ "$(sudo docker compose exec -T web cat /proc/1/comm 2>/dev/null)" = sleep ] && break
-  sleep 1
-done
-[ "$(sudo docker compose exec -T web cat /proc/1/comm)" = sleep ]
-
-echo "==> Trusting the mounted repository inside the web container"
-sudo docker compose exec -T web sh -c '
-  repo_root=$(pwd)
-  git config --global --get-all safe.directory | grep -Fqx "$repo_root" ||
-    git config --global --add safe.directory "$repo_root"
-'
+if ! cache_matches image "$image_fingerprint" || ! sudo docker image inspect hackatime-dev >/dev/null 2>&1; then
+  sudo docker buildx version >/dev/null 2>&1 || install_docker_plugins docker-buildx-plugin
+  step "Building the development image"
+  sudo docker compose build web
+  # The portal service restarts its container, which would keep the volumes in use.
+  if systemctl is-active --quiet amp-svc-hackatime.service; then
+    amp orb service stop hackatime
+    restart_portal=1
+  fi
+  # Docker fills these volumes from the image only when they are empty, so drop
+  # any that an older image filled. The database volume is kept.
+  sudo docker compose --profile portal down
+  project="$(sudo docker compose config | awk '/^name:/ { print $2 }')"
+  for volume in bundle_cache node_modules; do
+    sudo docker volume ls -q --filter "label=com.docker.compose.project=$project" \
+      --filter "label=com.docker.compose.volume=$volume" | xargs -r sudo docker volume rm
+  done
+  printf '%s\n' "$image_fingerprint" > "$cache_dir/image"
+fi
 
 assets_fingerprint="$(fingerprint app/javascript app/assets/tailwind config/routes.rb config/vite.json config/initializers/js_from_routes.rb vite.config.ts svelte.config.js tsconfig.json tsconfig.svelte-check.json package.json bun.lock bunfig.toml)"
-if cache_matches assets "$assets_fingerprint" && [ -f public/vite-dev/.vite/manifest.json ]; then
-  echo "==> Vite client assets are current"
-else
-  echo "==> Building Vite client assets"
-  sudo docker compose exec -T web bin/rake js_from_routes:generate
-  sudo docker compose exec -T web bin/vite build
-  printf '%s\n' "$assets_fingerprint" > "$cache_dir/assets"
+packages_fingerprint="$(fingerprint Gemfile Gemfile.lock patches)"
+if ! cache_matches packages "$packages_fingerprint" || ! cache_matches assets "$assets_fingerprint"; then
+  # The entrypoint installs packages and generates route helpers, but only runs
+  # when the container starts. "sleep" ignores the stop signal, so do not wait.
+  sudo docker compose stop --timeout 1 web
 fi
+
+step "Starting development containers"
+sudo docker compose up -d
 
 database_fingerprint="$(fingerprint db/migrate db/schema.rb db/seeds.rb)"
-development_seeded="$(sudo docker compose exec -T db psql -U postgres -d app_development -tAc \
-  "SELECT 1 FROM email_addresses WHERE email = 'test@example.com' LIMIT 1" 2>/dev/null || true)"
-test_database_exists="$(sudo docker compose exec -T db psql -U postgres -tAc \
-  "SELECT 1 FROM pg_database WHERE datname = 'app_test'" 2>/dev/null || true)"
-if cache_matches database "$database_fingerprint" && [ "$development_seeded" = "1" ] && [ "$test_database_exists" = "1" ]; then
-  echo "==> Development and test databases are current"
-else
-  echo "==> Preparing and seeding the development database"
-  sudo docker compose exec -T web bin/rails db:prepare db:seed
+# Prints 1 only when the test user is seeded and the test database exists.
+databases_exist="$(sudo docker compose exec -T db psql -U postgres -d app_development -tAc \
+  "SELECT 1 FROM email_addresses, pg_database WHERE email = 'test@example.com' AND datname = 'app_test' LIMIT 1" 2>/dev/null || true)"
 
-  echo "==> Preparing the test database"
+# The entrypoint installs dependencies and generates js_from_routes helpers,
+# which corrupts them if another generator runs at the same time, then execs the
+# container command.
+step "Waiting for the web container entrypoint to finish"
+web_pid="$(sudo docker inspect --format '{{ .State.Pid }}' "$(sudo docker compose ps -q web)")"
+while [ -e "/proc/$web_pid" ] && [ "$(cat "/proc/$web_pid/comm")" != sleep ]; do
+  sleep 0.05
+done
+
+# The entrypoint only warns when an install fails. Fail here instead, so Amp does
+# not snapshot an orb whose dependencies do not match the lockfiles.
+sudo docker compose exec -T web sh -ec '
+  test -f /usr/local/bundle/.installed
+  test -f node_modules/.installed
+  [ -x tmp/chrome/chrome ] || bun x playwright install --only-shell chromium
+'
+printf '%s\n' "$packages_fingerprint" > "$cache_dir/packages"
+
+prepare_assets() {
+  step "Building Vite client assets"
+  sudo docker compose exec -T web bin/vite build
+  printf '%s\n' "$assets_fingerprint" > "$cache_dir/assets"
+}
+
+prepare_databases() {
+  step "Preparing and seeding the development database"
+  sudo docker compose exec -T web bin/rails db:prepare db:seed
+  step "Preparing the test database"
   sudo docker compose exec -T web env RAILS_ENV=test bin/rails db:prepare
   printf '%s\n' "$database_fingerprint" > "$cache_dir/database"
-fi
+}
 
-echo "==> Disabling thread ID trailer"
+# "set -e" is ignored inside a function called from a condition, so run these as
+# plain background jobs and let each "wait" report its failure.
+jobs=()
+if ! cache_matches assets "$assets_fingerprint" || [ ! -f public/vite-dev/.vite/manifest.json ]; then
+  prepare_assets &
+  jobs+=("$!")
+fi
+if ! cache_matches database "$database_fingerprint" || [ "$databases_exist" != 1 ]; then
+  prepare_databases &
+  jobs+=("$!")
+fi
+for job in "${jobs[@]}"; do wait "$job"; done
+
+step "Disabling thread ID trailer"
 mkdir -p "$HOME/.config/amp"
 cat > "$HOME/.config/amp/settings.json" <<'EOF'
 {
   "amp.git.commit.ampThread.enabled": false
 }
 EOF
+
+if [ -n "${restart_portal:-}" ]; then
+  step "Restarting the portal"
+  amp orb services ensure
+fi
+
+step "Setup finished"

@@ -58,6 +58,7 @@ Rails.application.routes.draw do
         member do
           post :toggle_verified
           post :rotate_secret
+          post :revoke_api_keys
         end
       end
     end

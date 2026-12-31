@@ -27,6 +27,7 @@ Scopes control what data your app can access. It's a good idea to only request t
 | `profile` | Access basic profile information (user ID, email addresses, Slack ID, GitHub username, trust factor) | Yes |
 | `read` | View basic info about the user's Hackatime account | No |
 | `admin` | Access the [Admin API](#admin-api-access) on the authorizing user's behalf, subject to their role permissions. | No |
+| `api_keys` | Read the user's Hackatime API key with [`/api/v1/authenticated/api_keys`](#get-apiv1authenticatedapi_keys). | No |
 
 If you don't specify any scopes, only the `profile` scope is granted.
 
@@ -42,6 +43,14 @@ scope=profile+read
 - **Viewers and admin+ users** (`viewer`, `admin`, `superadmin`, `ultraadmin`) can authorize an approved application requesting the `admin` scope. The token does not grant permissions beyond the authorizing user's role.
 - Apps with the `admin` scope must be **confidential** (server-side clients that can keep a secret).
 - **This scope requires approval from Hack Club HQ to use.** It won't work if you try to use it without permission!
+
+### API keys scope restrictions
+
+A user's API key can send and read all of their coding activity, so **the `api_keys` scope needs approval from Hackatime staff**. You can't add it to your app yourself. Ask in [#hackatime-help](https://hackclub.slack.com/archives/C07MQ845X1F) and say what your app needs the key for.
+
+Once staff add the scope to your app, include `api_keys` in the `scope` parameter of your authorization URL. Tokens your users already have don't gain the new scope, so they need to authorize your app again.
+
+Apps created before the `api_keys` scope existed can keep reading API keys without it **until 31 January 2027**. After that, they need the scope like every other app. If nobody but the app's owner had authorized it by 28 December 2026, only the owner keeps this access, and everyone else needs the scope straight away.
 
 ## Authorization flow
 
@@ -257,9 +266,9 @@ If the user has no heartbeats (excluding setup test entries), the endpoint retur
 
 ### GET /api/v1/authenticated/api_keys
 
-This endpoint does not require a specific OAuth scope beyond a valid access token.
+**Required scope:** `api_keys`, which [needs staff approval](#api-keys-scope-restrictions)
 
-Returns the user's Hackatime API key (creates one if none exists).
+Returns a Hackatime API key that belongs to the user and was issued to your app. It works like the user's own key, but each app gets a separate one, so calling again returns the same key. The key stops working when the user removes your app in their settings, or when Hackatime staff revoke the keys issued to your app.
 
 **Response:**
 

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_19_205253) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_31_000000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_stat_statements"
@@ -68,8 +68,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_19_205253) do
     t.text "token", null: false
     t.datetime "updated_at", null: false
     t.bigint "user_id", null: false
+    t.bigint "oauth_application_id"
+    t.datetime "last_used_at"
+    t.index ["oauth_application_id"], name: "index_api_keys_on_oauth_application_id"
     t.index ["token"], name: "index_api_keys_on_token", unique: true
     t.index ["user_id", "name"], name: "index_api_keys_on_user_id_and_name", unique: true
+    t.index ["user_id", "oauth_application_id"], name: "index_api_keys_on_user_id_and_oauth_application_id", unique: true, where: "(oauth_application_id IS NOT NULL)"
     t.index ["user_id", "token"], name: "index_api_keys_on_user_id_and_token", unique: true
     t.index ["user_id"], name: "index_api_keys_on_user_id"
   end
@@ -413,6 +417,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_19_205253) do
     t.index ["user_id", "time"], name: "idx_heartbeats_user_time_active", where: "(deleted_at IS NULL)"
     t.index ["user_id", "time"], name: "idx_heartbeats_user_time_project_language", where: "((deleted_at IS NULL) AND (project IS NOT NULL) AND ((project)::text <> ''::text))", include: ["id", "project", "language"]
     t.index ["user_id"], name: "index_heartbeats_on_user_id"
+    t.check_constraint "category::text = lower(btrim(category::text, ' \t\n\r\f\v'::text)) AND (category::text <> ALL (ARRAY[''::character varying, 'ai_coding'::character varying]::text[]))", name: "heartbeats_category_normalized"
   end
 
   create_table "instance_import_sources", force: :cascade do |t|
@@ -544,6 +549,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_19_205253) do
     t.string "uid", null: false
     t.datetime "updated_at", null: false
     t.boolean "verified", default: false, null: false
+    t.datetime "legacy_api_keys_access_until"
+    t.datetime "api_keys_scope_notice_sent_at"
+    t.datetime "api_keys_scope_final_notice_sent_at"
+    t.boolean "legacy_api_keys_owner_only", default: false, null: false
     t.index ["owner_type", "owner_id"], name: "index_oauth_applications_on_owner"
     t.index ["uid"], name: "index_oauth_applications_on_uid", unique: true
   end
@@ -799,6 +808,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_19_205253) do
   add_foreign_key "active_storage_attachments", "active_storage_blobs", column: "blob_id"
   add_foreign_key "active_storage_variant_records", "active_storage_blobs", column: "blob_id"
   add_foreign_key "admin_api_keys", "users"
+  add_foreign_key "api_keys", "oauth_applications", on_delete: :cascade
   add_foreign_key "api_keys", "users"
   add_foreign_key "commits", "repositories"
   add_foreign_key "commits", "users"

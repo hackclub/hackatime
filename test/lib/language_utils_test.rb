@@ -38,6 +38,12 @@ class LanguageUtilsTest < Minitest::Test
     assert_equal "Luau", LanguageUtils.fill_missing_language(nil, entity: "/a/main.luau")
   end
 
+  def test_shared_extensions_go_to_the_language_they_belong_to
+    expected = { "a.ts" => "TypeScript", "a.tsx" => "TSX", "a.rs" => "Rust", "a.cs" => "C#", "a.json" => "JSON",
+                 "a.txt" => "Text", "a.ex" => "Elixir", "a.h" => "C", "a.xml" => "XML" }
+    assert_equal expected, expected.keys.index_with { LanguageUtils.detect_from_extension(it) }
+  end
+
   def test_non_authoritative_extensions_still_trust_the_client
     assert_equal "Lua", LanguageUtils.fill_missing_language("Lua", entity: "/a/main.lua")
     assert_equal "C++", LanguageUtils.fill_missing_language("C++", entity: "/a/foo.h")
