@@ -14,7 +14,6 @@ class Heartbeat < ApplicationRecord
   scope :today, -> { where(time: Time.current.beginning_of_day.to_i..Time.current.end_of_day.to_i) }
   scope :recent, -> { where("time > ?", 24.hours.ago.to_i) }
   scope :with_deleted, -> { unscope(where: :deleted_at) }
-  scope :only_deleted, -> { with_deleted.where.not(deleted_at: nil) }
   scope :with_excluded, -> {
     unscope(where: HeartbeatExclusion::VisibilityPredicate::ATTRIBUTE).annotate(HeartbeatExclusion::INCLUDE_HIDDEN_TAG)
   }

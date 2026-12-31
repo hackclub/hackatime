@@ -1,6 +1,4 @@
 class Leaderboard < ApplicationRecord
-  GLOBAL_TIMEZONE = "UTC"
-
   has_many :entries, class_name: "LeaderboardEntry", dependent: :destroy
 
   validates :start_date, presence: true
@@ -18,7 +16,6 @@ class Leaderboard < ApplicationRecord
   end
 
   def finished_generating? = finished_generating_at.present?
-  def period_end_date = start_date
 
   # People the private extension keeps off this leaderboard.
   def hidden_user_ids = PrivateExtension.call(:leaderboard_hidden_user_ids, leaderboard: self) || []

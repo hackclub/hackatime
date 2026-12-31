@@ -9,7 +9,6 @@ class Repository < ApplicationRecord
 
   validates :homepage, format: { with: HOMEPAGE_FORMAT }, allow_blank: true
 
-  def metadata_stale? = last_synced_at.nil? || last_synced_at < 1.day.ago
   def full_path = "#{owner}/#{name}"
 
   def safe_homepage

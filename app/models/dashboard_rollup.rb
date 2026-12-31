@@ -15,8 +15,6 @@ class DashboardRollup < ApplicationRecord
   validates :bucket_value_present, inclusion: { in: [ true, false ] }
   validates :source_heartbeats_count, numericality: { greater_than_or_equal_to: 0 }, allow_nil: true
 
-  scope :for_dimension, ->(dimension) { where(dimension: dimension.to_s) }
-
   def total_dimension? = dimension == TOTAL_DIMENSION
   def bucket = bucket_value_present ? bucket_value : nil
 

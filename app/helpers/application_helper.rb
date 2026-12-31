@@ -8,35 +8,6 @@ module ApplicationHelper
   def current_theme_color_scheme = User.theme_metadata(current_theme).fetch(:color_scheme, "dark")
   def current_theme_color = User.theme_metadata(current_theme).fetch(:theme_color, "#c8394f")
 
-  ADMIN_TOOL_ROLES = {
-    admin_tool: %w[admin superadmin ultraadmin],
-    superadmin_tool: %w[superadmin ultraadmin],
-    ultraadmin_tool: %w[ultraadmin],
-    viewer_tool: %w[viewer]
-  }.freeze
-
-  ADMIN_TOOL_ROLES.each do |name, roles|
-    css_class = name.to_s.tr("_", "-")
-    define_method(name) do |class_name = "", element = "div", **options, &block|
-      return unless current_user && roles.include?(current_user.admin_level)
-      concat content_tag(element, class: "#{css_class} #{class_name}", **options, &block)
-    end
-  end
-
-  def dev_tool(class_name = "", element = "div", **options, &block)
-    return unless Rails.env.development?
-    concat content_tag(element, class: "dev-tool #{class_name}", **options, &block)
-  end
-
-  def country_to_emoji(country_code)
-    return "" unless country_code.present?
-    code_path = country_code.upcase.chars.map { |c| (0x1F1E6 + c.ord - "A".ord).to_s(16) }.join("-")
-    image_tag(
-      "https://cdn.jsdelivr.net/gh/twitter/twemoji@latest/assets/svg/#{code_path}.svg",
-      alt: "#{country_code} flag", class: "inline-block w-5 h-5 align-middle", loading: "lazy"
-    )
-  end
-
   def digital_time(time)
     h, m, s = time.to_i.divmod(3600).then { |h, r| [ h, *r.divmod(60) ] }
     [ h, m, s ].map { |part| part.to_s.rjust(2, "0") }.join(":")
