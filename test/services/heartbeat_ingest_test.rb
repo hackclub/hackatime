@@ -628,6 +628,24 @@ class HeartbeatIngestTest < ActiveSupport::TestCase
     end
   end
 
+  test "resubmitting heartbeats stored with the client's language before the override does not copy them" do
+    user = create(:user)
+    direct = { entity: "/home/dev/App.tsx", language: "TypeScript", project: "web", time: 1_700_000_000.0, type: "file" }
+    imported = { entity: "/home/dev/Page.tsx", language: "TypeScript", project: " web\n", time: 1_700_000_060.0, type: "file" }
+    HeartbeatIngest.call(user:, mode: :direct, heartbeats: [ direct ])
+    HeartbeatIngest.call(user:, mode: :import, heartbeats: [ imported ])
+    # Before the override, both kept the client's language in the row and hash.
+    user.heartbeats.find_each do |heartbeat|
+      heartbeat.language = "TypeScript"
+      heartbeat.update_columns(language: "TypeScript", fields_hash: Heartbeat.generate_fields_hash(heartbeat.attributes))
+    end
+
+    assert_no_difference("user.heartbeats.count") do
+      assert_equal 1, HeartbeatIngest.call(user:, mode: :direct, heartbeats: [ direct ]).duplicate_count
+      assert_equal 1, HeartbeatIngest.call(user:, mode: :import, heartbeats: [ imported ]).duplicate_count
+    end
+  end
+
   test "direct heartbeat ingest records the language the file belongs to over the client's" do
     user = create(:user)
     sent = { "/home/dev/App.tsx" => "TypeScript", "/home/dev/.env" => "Bash", "/home/dev/app.ts" => "TypeScript" }
