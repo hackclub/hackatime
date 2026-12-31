@@ -222,9 +222,13 @@ jobs:
             sudo tee /etc/apt/sources.list.d/docker.list
           sudo apt-get update
           sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
-          sudo systemctl stop docker.socket docker containerd
-          sudo rm -rf /var/lib/docker /var/lib/containerd /run/containerd /etc/docker/daemon.json
-          sudo systemd-run --unit=orb-dockerd dockerd
+          # The runner has no systemd, and /var/lib/docker is a mounted disk, so
+          # stop dockerd directly and empty the directory instead of removing it.
+          sudo pkill -x dockerd
+          timeout 60 sh -c 'while pgrep -x dockerd >/dev/null; do sleep 1; done'
+          sudo find /var/lib/docker -mindepth 1 -delete
+          sudo rm -f /etc/docker/daemon.json
+          sudo sh -c 'setsid dockerd >/var/log/orb-dockerd.log 2>&1 &'
           timeout 60 sh -c 'until sudo docker info >/dev/null 2>&1; do sleep 1; done'
 
       - name: Run orb setup
