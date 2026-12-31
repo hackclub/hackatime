@@ -10,7 +10,9 @@ class UserSlackStatusUpdateJob < ApplicationJob
   ACTIVE_WINDOW = 5.minutes
 
   def perform
-    active_user_ids = Heartbeat.where(time: ACTIVE_WINDOW.ago.to_f..).select(:user_id)
+    # Heartbeats can carry a future time when someone's clock runs ahead.
+    active_user_ids = Heartbeat.excluding_browser_time
+      .where(time: ACTIVE_WINDOW.ago.to_f..Time.current.to_f).select(:user_id)
 
     User.where(uses_slack_status: true, id: active_user_ids).where.not(slack_access_token: nil)
       .find_each(batch_size: BATCH_SIZE) do |user|

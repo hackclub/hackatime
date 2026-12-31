@@ -37,7 +37,8 @@ module SlackIntegration
     return unless uses_slack_status?
 
     current_project, current_project_duration = Time.use_zone(timezone) do
-      todays_heartbeats = heartbeats.today.where.not(project: [ nil, "", HeartbeatIngest::LAST_PROJECT_SENTINEL ])
+      todays_heartbeats = heartbeats.today.where(time: ..Time.current.to_f)
+        .where.not(project: [ nil, "", HeartbeatIngest::LAST_PROJECT_SENTINEL ])
       project = todays_heartbeats.order(time: :desc).pick(:project)
       [ project, project ? todays_heartbeats.where(project:).duration_seconds : 0 ]
     end
