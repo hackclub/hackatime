@@ -5,7 +5,7 @@ module Api
         require_oauth_scope :read
 
         def index
-          projects = project_stats_query.project_details.map do |project|
+          projects = project_details.map do |project|
             {
               name: project[:name],
               total_seconds: project[:total_seconds],
@@ -19,6 +19,28 @@ module Api
         end
 
         private
+
+        # since/until pick which projects are listed; start/end bound their totals.
+        def project_details
+          return project_stats_query.project_details if params.values_at(:since, :until, :until_date).all?(&:blank?)
+
+          names = discovery_query.project_names
+          names &= params[:projects].split(",").map(&:strip) if params[:projects].present?
+          # project_details treats an empty list as "all projects".
+          return [] if names.empty?
+
+          project_stats_query.project_details(names: names)
+        end
+
+        # Only the window params, or discovery would fall back to start/end.
+        def discovery_query
+          ProjectStatsQuery.new(
+            user: current_user,
+            params: params.slice(:since, :until, :until_date),
+            include_archived: params[:include_archived] == "true",
+            default_discovery_start: 0
+          )
+        end
 
         def project_stats_query
           @project_stats_query ||= ProjectStatsQuery.new(
