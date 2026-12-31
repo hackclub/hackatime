@@ -21,12 +21,18 @@ Click this link to the [setup page](https://hackatime.hackclub.com/setup). It wi
 
 ## Step 3: Add the plugin to Neovim
 
-You need Neovim 0.10 or newer.
+You need Neovim 0.10 or newer and `git`. On macOS and Linux, you also need `curl` and `unzip`.
 
 If you use [lazy.nvim](https://lazy.folke.io), add this to your plugin list:
 
 ```lua
 { "hackclub/neovim-hackatime", lazy = false },
+```
+
+If each of your plugins has its own file, such as in `lua/plugins/`, make a new file there called `hackatime.lua` with this instead:
+
+```lua
+return { "hackclub/neovim-hackatime", lazy = false }
 ```
 
 On Neovim 0.12 or newer, you can add this to your `init.lua` instead:
@@ -50,7 +56,7 @@ That's it! The plugin will use your settings from Step 2.
 
 - **Not seeing your time?** Make sure you completed the [setup page](https://hackatime.hackclub.com/setup) first, then edit a file. Heartbeats can take a few minutes to show up.
 - **Time missing from your projects?** Run `git init` in the project folder or add a [`.wakatime-project` file](../configuration/projects#set-a-stable-project-name).
-- **`:HackatimeToday` isn't a command?** The plugin isn't loaded. Check that `lazy = false` is set and run `:Lazy` to see whether it installed.
+- **`:HackatimeToday` isn't a command?** The plugin isn't loaded. With lazy.nvim, check that `lazy = false` is set and run `:Lazy` to see whether it installed. With `vim.pack`, close Neovim and open it again, then say yes if it asks to install the plugin.
 - **Nothing is tracked?** Check that `wakatime/vim-wakatime` is gone from your plugins.
 - **Something else?** Run `:HackatimeInfo`. It covers most problems.
 - **Still stuck?** Ask for help in [Hack Club Slack](https://hackclub.slack.com) (#hackatime-help channel).
