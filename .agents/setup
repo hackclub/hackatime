@@ -2,7 +2,8 @@
 set -euo pipefail
 
 cache_dir=".amp/setup-cache"
-mkdir -p "$cache_dir"
+# Git does not track tmp, so a new checkout does not have it.
+mkdir -p "$cache_dir" tmp
 
 fingerprint() {
   git ls-files -z -- "$@" | sort -z | xargs -0 sha256sum | sha256sum | awk '{ print $1 }'
