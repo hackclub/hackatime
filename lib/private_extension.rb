@@ -23,7 +23,7 @@ module PrivateExtension
       return unless Object.const_defined?(:HackatimeSecrets) && HackatimeSecrets.respond_to?(hook)
 
       HackatimeSecrets.public_send(hook, ...)
-    rescue StandardError => e
+    rescue StandardError, ScriptError => e
       report_error(e, message: "Private extension hook #{hook} failed")
       nil
     end

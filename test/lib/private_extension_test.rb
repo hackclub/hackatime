@@ -25,9 +25,11 @@ class PrivateExtensionTest < ActiveSupport::TestCase
   end
 
   test "a hook that raises returns nil" do
-    load_extension("module HackatimeSecrets; def self.greet = raise('boom'); end")
+    [ "raise 'boom'", "require 'missing_library'" ].each do |failure|
+      load_extension("module HackatimeSecrets; def self.greet = (#{failure}); end")
 
-    assert_nil PrivateExtension.call(:greet)
+      assert_nil PrivateExtension.call(:greet), failure
+    end
   end
 
   private
