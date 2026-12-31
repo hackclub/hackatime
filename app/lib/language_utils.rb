@@ -78,8 +78,20 @@ module LanguageUtils
 
   def self.authoritative_language(entity)
     detected = detect_from_entity(entity)
-    detected if AUTHORITATIVE_LANGUAGES.include?(detected)
+    return nil unless AUTHORITATIVE_LANGUAGES.include?(detected)
+    # A longer extension can name another language: update.js.erb is JavaScript+ERB.
+    detected if compound_extension_language(entity).in?([ nil, detected ])
   end
+
+  def self.compound_extension_language(entity)
+    parts = File.basename(entity).downcase.split(".")
+    (1...(parts.length - 1)).each do |i|
+      language = extension_map[".#{parts[i..].join(".")}"]
+      return language if language
+    end
+    nil
+  end
+  private_class_method :compound_extension_language
 
   # Python's IDLE has no WakaTime plugin, so macos-wakatime sends window titles
   # (`*main.py*`, `main.py (3.14.2)`, `IDLE Shell 3.14.2`) as entities.

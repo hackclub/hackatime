@@ -47,7 +47,8 @@ class LanguageUtilsTest < Minitest::Test
       # Files these languages don't own keep what the client sent.
       [ "TypeScript", "/a/app.ts" ] => "TypeScript",
       [ "Shell", "/a/env.sh" ] => "Shell",
-      [ "Ezhil", "/a/config.example" ] => "Ezhil"
+      [ "Ezhil", "/a/config.example" ] => "Ezhil",
+      [ "JavaScript+ERB", "/a/update.js.erb" ] => "JavaScript+ERB"
     }
     assert_equal expected, expected.keys.to_h { |(raw, entity)| [ [ raw, entity ], LanguageUtils.fill_missing_language(raw, entity:) ] }
   end
