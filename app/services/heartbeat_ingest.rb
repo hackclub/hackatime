@@ -61,7 +61,11 @@ class HeartbeatIngest
         heartbeat:,
         attrs:,
         model_attributes:,
-        legacy_fields_hashes: [ legacy_fields_hash, raw_category_fields_hash(model_attributes, heartbeat.to_h.with_indifferent_access) ].compact,
+        legacy_fields_hashes: [
+          legacy_fields_hash,
+          raw_category_fields_hash(model_attributes, heartbeat.to_h.with_indifferent_access),
+          client_language_fields_hash(model_attributes, heartbeat.to_h.with_indifferent_access)
+        ].compact,
         fields_hash: Heartbeat.generate_fields_hash(model_attributes)
       }
     rescue => e
@@ -251,6 +255,7 @@ class HeartbeatIngest
     normalized[:fields_hash] = import_fields_hash(model_attributes, source: hb)
     normalized[:compatible_fields_hashes] = [
       raw_category_fields_hash(model_attributes, hb, source: hb),
+      client_language_fields_hash(model_attributes, hb, source: hb),
       legacy_import_fields_hash(hb, user_agent_info:, resolved_user_agent:, normalized_time: normalized[:time]),
       legacy_import_fields_hash(hb, user_agent_info:, resolved_user_agent:, normalized_time: normalized[:time], category: normalized[:category]),
       *unresolved_import_fields_hashes(hb, user_agent_info:, machine_name:, placeholders:, normalized_time: normalized[:time])
@@ -375,6 +380,16 @@ class HeartbeatIngest
     return if category.blank? || category == model_attributes["category"]
 
     attributes = model_attributes.merge("category" => category)
+    source ? import_fields_hash(attributes, source:) : Heartbeat.generate_fields_hash(attributes)
+  end
+
+  # Rows stored before LanguageUtils::AUTHORITATIVE_LANGUAGES grew kept the
+  # language the client sent, so resubmissions must also match that hash.
+  def client_language_fields_hash(model_attributes, raw, source: nil)
+    language = raw[:language]
+    return if language.blank? || language == LAST_LANGUAGE_SENTINEL || language == model_attributes["language"]
+
+    attributes = model_attributes.merge("language" => language)
     source ? import_fields_hash(attributes, source:) : Heartbeat.generate_fields_hash(attributes)
   end
 
