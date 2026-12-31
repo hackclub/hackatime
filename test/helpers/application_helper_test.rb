@@ -5,6 +5,10 @@ class ApplicationHelperTest < ActionView::TestCase
     assert_equal "IDLE", display_editor_name("idle")
   end
 
+  test "display_editor_name shows Capy" do
+    assert_equal "Capy", display_editor_name("capy")
+  end
+
   test "display_os_name merges versioned and abbreviated operating systems" do
     assert_equal [ "Windows" ], %w[windows Windows win win32 Windows/10 (Windows].map { display_os_name(it) }.uniq
     assert_equal [ "macOS" ], %w[darwin macOS/10.15.7 Mac].map { display_os_name(it) }.uniq
