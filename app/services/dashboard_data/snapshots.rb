@@ -343,7 +343,9 @@ module DashboardData
       stats = grouped_durations.fetch(field, {})
       return stats unless field == :project
 
-      stats.reject { |project, _| archived.include?(project) || ProjectNameUtils.broken?(project) }
+      stats.reject do |project, duration|
+        duration <= 0 || archived.include?(project) || ProjectNameUtils.broken?(project)
+      end
     end
 
     # Fill aggregate display fields onto `result` from a snapshot.
@@ -395,7 +397,9 @@ module DashboardData
       end
 
       result[:weekly_project_stats] = weekly.transform_values do |stats|
-        stats.reject { |project, _| archived.include?(project) || ProjectNameUtils.broken?(project) }
+        stats.reject do |project, duration|
+          duration <= 0 || archived.include?(project) || ProjectNameUtils.broken?(project)
+        end
       end
       rhythm = snapshot.fetch(:coding_rhythm)
       result[:coding_rhythm] = coding_rhythm_result(

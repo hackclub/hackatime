@@ -488,9 +488,13 @@ class DashboardStatsTest < ActiveSupport::TestCase
       Rails.cache.clear
 
       user = create(:user)
-      create_heartbeat(user, project: "alpha", language: "ruby", editor: "vscode", operating_system: "Mac", category: "coding")
-      create_heartbeat(user, project: "alpha", language: "ruby", editor: "vscode", operating_system: "Mac", category: "coding")
-      create_heartbeat(user, project: "beta", language: "javascript", editor: "zed", operating_system: "linux", category: "coding")
+      travel_to Time.utc(2026, 4, 14, 12, 0, 0) do
+        create_heartbeat(user, project: "alpha", language: "ruby", editor: "vscode", operating_system: "Mac", category: "coding")
+        travel 1.minute
+        create_heartbeat(user, project: "alpha", language: "ruby", editor: "vscode", operating_system: "Mac", category: "coding")
+        travel 1.minute
+        create_heartbeat(user, project: "beta", language: "javascript", editor: "zed", operating_system: "linux", category: "coding")
+      end
 
       stats = build_stats(user, params: { operating_system: "macOS" })
       def stats.rollups_available? = false
@@ -574,6 +578,34 @@ class DashboardStatsTest < ActiveSupport::TestCase
     end
   end
 
+  test "project duration chart excludes zero-duration projects in live and rollup snapshots" do
+    with_memory_cache_store do
+      Rails.cache.clear
+      user = create(:user)
+
+      travel_to Time.utc(2026, 4, 14, 12, 0, 0) do
+        create_heartbeat_at(user, "2026-04-14 09:00:00 UTC", project: "css", language: "css", editor: "vscode", operating_system: "macos", category: "coding")
+        create_heartbeat_at(user, "2026-04-14 10:00:00 UTC", project: "alpha", language: "ruby", editor: "vscode", operating_system: "macos", category: "coding")
+        create_heartbeat_at(user, "2026-04-14 10:01:00 UTC", project: "alpha", language: "ruby", editor: "vscode", operating_system: "macos", category: "coding")
+
+        live_stats = build_stats(user)
+        def live_stats.rollups_available? = false
+        live_result = live_stats.filterable_dashboard_data
+
+        assert_equal({ "alpha" => 60 }, live_result[:project_durations])
+        assert_equal "alpha", live_result["top_project"]
+        assert_equal({ "alpha" => 60 }, live_result[:weekly_project_stats].fetch("2026-04-13"))
+
+        DashboardRollupRefreshService.new(user: user).call
+        rollup_result = build_stats(user).filterable_dashboard_data
+
+        assert_equal({ "alpha" => 60 }, rollup_result[:project_durations])
+        assert_equal "alpha", rollup_result["top_project"]
+        assert_equal({ "alpha" => 60 }, rollup_result[:weekly_project_stats].fetch("2026-04-13"))
+      end
+    end
+  end
+
   test "dashboard hides broken project names from project summaries" do
     with_memory_cache_store do
       Rails.cache.clear
@@ -606,9 +638,13 @@ class DashboardStatsTest < ActiveSupport::TestCase
       Rails.cache.clear
 
       user = create(:user)
-      create_heartbeat(user, project: "alpha", language: "ruby", editor: "vscode", operating_system: "macos", category: "coding")
-      create_heartbeat(user, project: "alpha", language: "ruby", editor: "vscode", operating_system: "macos", category: "coding")
-      create_heartbeat(user, project: "beta", language: "javascript", editor: "zed", operating_system: "linux", category: "coding")
+      travel_to Time.utc(2026, 4, 14, 12, 0, 0) do
+        create_heartbeat(user, project: "alpha", language: "ruby", editor: "vscode", operating_system: "macos", category: "coding")
+        travel 1.minute
+        create_heartbeat(user, project: "alpha", language: "ruby", editor: "vscode", operating_system: "macos", category: "coding")
+        travel 1.minute
+        create_heartbeat(user, project: "beta", language: "javascript", editor: "zed", operating_system: "linux", category: "coding")
+      end
 
       stats = build_stats(user, params: { editor: "VSCode" })
       def stats.rollups_available? = false
