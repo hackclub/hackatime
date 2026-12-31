@@ -24,11 +24,11 @@ class HeartbeatTest < ActiveSupport::TestCase
     }
     beat.(0, "coding")
     beat.(30, "ai coding")       # 0 -> 30 is human: the coding beat opens it
-    beat.(90, "AI_Coding")       # 30 -> 90 is AI
+    beat.(90, "ai coding")       # 30 -> 90 is AI
     beat.(400, "coding")         # 310s break: 120s re-entry for the coding beat
     beat.(500, "ai coding")      # 400 -> 500 is human
     beat.(1000, "timelapsing", type: "timelapse", entity: "Build (day 2) (clip-1)") # 500s break: 120s re-entry for clip-1
-    beat.(1060, " Timelapsing", type: "timelapse", entity: "Build (day 2) ( clip-1 )\n") # 1000 -> 1060 is clip-1
+    beat.(1060, "timelapsing", type: "timelapse", entity: "Build (day 2) ( clip-1 )\n") # 1000 -> 1060 is clip-1
     beat.(1100, "ai coding")     # 1060 -> 1100 is clip-1
     beat.(1220, "coding")        # exactly 120s stays in the session and is AI
     beat.(10, "ai coding", project: "other")

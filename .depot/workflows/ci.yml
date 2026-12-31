@@ -130,13 +130,23 @@ jobs:
         uses: depot/setup-action@91bc8495a33ebfc504ffc89e5674379ccf23c29c # v1
 
       - name: Build ${{ matrix.dockerfile }}
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         uses: depot/build-push-action@0f27be7c41d76663a98518dfe68f1c46582242c4 # v1
         with:
           # Kept apart from the production project so pull requests cannot write to
           # the build cache that published images are made from.
           project: s8g1rnr8tr
-          # Fork pull requests may not be able to reach a Depot builder.
-          buildx-fallback: true
+          context: .
+          file: ${{ matrix.dockerfile }}
+          load: false
+          push: false
+
+      # Depot CI gives fork pull requests no DEPOT_TOKEN, and Depot's fork login
+      # only works on GitHub Actions, so forks build with Docker on the runner.
+      - name: Build ${{ matrix.dockerfile }} (fork)
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
           context: .
           file: ${{ matrix.dockerfile }}
           load: false

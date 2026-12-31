@@ -1,0 +1,59 @@
+---
+title: Micro
+sidebar: { icon: "/images/editor-icons/micro-32.webp" }
+---
+import hackatimeTodayLight from "./images/micro-hackatime-today-light.png";
+import hackatimeTodayDark from "./images/micro-hackatime-today-dark.png";
+
+![Micro](../../public/images/editor-icons/micro-128.png)
+
+Let's set up Micro to count how much time you spend coding!
+
+## Step 1: Get your settings ready
+
+Click this link to the [setup page](https://hackatime.hackclub.com/setup). It will set up your device so it works with Hackatime.
+
+## Step 2: Add the plugin to Micro
+
+You need Micro 2.0.14 or newer. Run `micro -version` to see which one you have.
+
+First, open Micro's settings:
+
+```sh
+micro ~/.config/micro/settings.json
+```
+
+Add the `pluginrepos` line. If the file already has settings in it, add only that line, with a comma after it:
+
+```json
+{
+    "pluginrepos": ["https://raw.githubusercontent.com/hackclub/micro-hackatime/main/repo.json"]
+}
+```
+
+Press `Ctrl-s` to save and `Ctrl-q` to quit. Then install the plugin:
+
+```sh
+micro -plugin install hackatime
+```
+
+<Panel title="Note">
+  If you have the `wakatime` plugin, remove it with `micro -plugin remove wakatime`. The Hackatime plugin won't work while it is installed.
+</Panel>
+
+That's it! The plugin will use your settings from Step 1.
+
+## Troubleshooting
+
+- **Not seeing your time?** Make sure you completed the [setup page](https://hackatime.hackclub.com/setup) first, then edit a file. Heartbeats can take a few minutes to show up.
+- **Time missing from your projects?** Run `git init` in the project folder or add a [`.wakatime-project` file](../configuration/projects#set-a-stable-project-name).
+- **Unknown plugin "hackatime"?** Check that the `pluginrepos` line is in your settings and that you saved the file.
+- **Something else?** Press `Ctrl-e`, type `hackatime.info` and press Enter. It covers most problems.
+- **Still stuck?** Ask for help in [Hack Club Slack](https://hackclub.slack.com) (#hackatime-help channel).
+
+## What happens next
+
+Start coding! Your time will show up on your [Hackatime page](https://hackatime.hackclub.com) in a few minutes. You can also press `Ctrl-e` and run `hackatime.today` to see it in Micro.
+
+<img src={hackatimeTodayLight.src} width={760} alt="Micro showing Hackatime today: 1h 24m after running hackatime.today" data-docs-theme="light" />
+<img src={hackatimeTodayDark.src} width={760} alt="Micro showing Hackatime today: 1h 24m after running hackatime.today" data-docs-theme="dark" />

@@ -55,6 +55,17 @@ class Heartbeat < ApplicationRecord
     %w[ai_model ai_session ai_subscription_plan ai_input_tokens ai_output_tokens ai_prompt_length ai_line_changes human_line_changes]
   end
 
+  # Clients send categories in any case, with stray whitespace, and some
+  # snake_case the AI one. Stored categories are trimmed lowercase so readers
+  # can compare them exactly. A blank category defaults by heartbeat type.
+  def self.normalize_category(category, type: nil)
+    normalized = category.to_s.strip.downcase
+    return "ai coding" if normalized == "ai_coding"
+    return normalized if normalized.present?
+
+    %w[domain url].include?(type) ? "browsing" : "coding"
+  end
+
   # A home folder, or the folder that holds them, on Windows, macOS, Linux or WSL.
   HOME_FOLDER = %r{\A(?:(?:[A-Z]:|/mnt/[a-z])?/Users|/home)(?:/[^/]+)?\z|\A/root\z}i
   # Dotfiles and tool scratch files rather than projects.

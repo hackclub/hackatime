@@ -112,6 +112,61 @@ class HeartbeatIngestTest < ActiveSupport::TestCase
     assert_equal "coding", user.heartbeats.sole.category
   end
 
+  test "heartbeat ingest stores trimmed lowercase categories" do
+    user = create(:user)
+    time = 1_700_000_000.0
+
+    HeartbeatIngest.call(user:, mode: :direct, heartbeats: [
+      { category: " Writing Docs\t", entity: "README.md", time:, type: "file" },
+      { category: "AI_Coding", entity: "main.rb", time: time + 1, type: "file" },
+      { category: "  ", entity: "github.com", time: time + 2, type: "domain" }
+    ])
+    HeartbeatIngest.call(user:, mode: :import, heartbeats: [ { category: "Debugging", entity: "main.rb", time: time + 3, type: "file" } ])
+
+    assert_equal [ "writing docs", "ai coding", "browsing", "debugging" ], user.heartbeats.order(:time).pluck(:category)
+  end
+
+  test "heartbeats stored before category normalization still dedup" do
+    user = create(:user)
+    time = 1_700_000_000.0
+
+    # Normalizing kept this row's hash, which has the category as sent.
+    direct = { category: "Coding", entity: "main.rb", plugin: "vscode/1.0.0", project: "app", time:, type: "file" }
+    HeartbeatIngest.call(user:, mode: :direct, heartbeats: [ direct ])
+    kept = user.heartbeats.sole
+    kept.update_column(:fields_hash, Heartbeat.generate_fields_hash(kept.attributes.merge("category" => "Coding")))
+
+    # A legacy import whose hash matched its stored fields, so normalizing
+    # rehashed it with the normalized category. Stored with the client-reported
+    # "Lua" before the "Luau" override, so only the legacy alias matches.
+    imported = { category: "Coding", entity: "/home/dev/main.luau", language: "Lua", project: "vm", time: time + 60, type: "file" }
+    create_legacy_imported_heartbeat(user, imported.merge(category: "coding"))
+
+    # An import whose kept hash has the <<LAST_LANGUAGE>> placeholder and the
+    # sanitized project.
+    placeholder_import = [
+      { category: "coding", entity: "/srv/app.py", language: "Python", project: "demo", time: time + 180, type: "file" },
+      { category: "Coding", entity: "/srv/notes", language: "<<LAST_LANGUAGE>>", project: " demo ", time: time + 240, type: "file" }
+    ]
+    HeartbeatIngest.call(user:, mode: :import, heartbeats: placeholder_import)
+    placeholder = user.heartbeats.find_by!(entity: "/srv/notes")
+    placeholder.update_column(:fields_hash, Heartbeat.generate_fields_hash(
+      placeholder.attributes.merge("category" => "Coding", "language" => HeartbeatIngest::LAST_LANGUAGE_SENTINEL)
+    ))
+
+    assert_no_difference("Heartbeat.with_deleted.count") do
+      assert_equal 1, HeartbeatIngest.call(user:, mode: :direct, heartbeats: [ direct ]).duplicate_count
+      assert_equal 1, HeartbeatIngest.call(user:, mode: :import, heartbeats: [ imported ]).duplicate_count
+      assert_equal 2, HeartbeatIngest.call(user:, mode: :import, heartbeats: placeholder_import).duplicate_count
+    end
+  end
+
+  test "heartbeats reject unnormalized categories" do
+    heartbeat = create(:heartbeat, category: "coding")
+
+    assert_raises(ActiveRecord::StatementInvalid) { heartbeat.update_column(:category, "Coding") }
+  end
+
   test "direct heartbeat ingest uses the HTTP user agent when the body omits it" do
     user = create(:user)
     user_agent = "wakatime/v1.0.0 (linux-x86_64) go1.0.0 zed/1.0.0"
@@ -560,6 +615,20 @@ class HeartbeatIngestTest < ActiveSupport::TestCase
     end
   end
 
+  test "import heartbeat ingest recognizes legacy hashes inferred before the extension overrides" do
+    user = create(:user)
+    raw = { category: "coding", entity: "/home/dev/app.ts", project: "web", time: 1_700_000_000.0, type: "file" }
+    # Stored when the extension lookup inferred XML for .ts.
+    create_legacy_imported_heartbeat(user, raw.merge(language: "XML"))
+
+    assert_no_difference("user.heartbeats.count") do
+      result = HeartbeatIngest.call(user: user, mode: :import, heartbeats: [ raw ])
+
+      assert_equal 0, result.persisted_count
+      assert_equal 1, result.duplicate_count
+    end
+  end
+
   test "direct heartbeat ingest records IDLE window titles from macos-wakatime as Python" do
     user = create(:user)
     user_agent = "wakatime/v2.26.14 (darwin-24.3.0-arm64) go1.26.8 IDLE/3.14.0-3.14.0 macos-wakatime/5.28.5"
@@ -780,6 +849,18 @@ class HeartbeatIngestTest < ActiveSupport::TestCase
     assert_raises(HeartbeatIngest::InvalidHeartbeatTime) { ingest.send(:normalize_epoch_time, Float::NAN) }
   end
 
+  test "epoch normalization rejects times more than a day ahead" do
+    ingest = HeartbeatIngest.new(user: build(:user), mode: :direct, heartbeats: [])
+
+    travel_to Time.utc(2026, 12, 31, 12) do
+      ahead = Time.utc(2027, 1, 1, 11).to_f
+      assert_equal ahead, ingest.send(:normalize_epoch_time, ahead)
+      assert_raises(HeartbeatIngest::InvalidHeartbeatTime) { ingest.send(:normalize_epoch_time, Time.utc(2027, 1, 1, 13).to_f) }
+      # Rescaled epochs are checked too.
+      assert_raises(HeartbeatIngest::InvalidHeartbeatTime) { ingest.send(:normalize_epoch_time, Time.utc(2028, 1, 1).to_f * 1_000_000_000) }
+    end
+  end
+
   test "direct heartbeat ingest reports invalid timestamps without persisting them" do
     user = create(:user)
 
@@ -980,7 +1061,8 @@ class HeartbeatIngestTest < ActiveSupport::TestCase
       is_write: false,
       user_id: user.id
     ).merge(attributes)
-    heartbeat = user.heartbeats.create!(legacy_attributes.merge(source_type: :wakapi_import))
+    stored = legacy_attributes.merge(category: Heartbeat.normalize_category(legacy_attributes[:category], type: legacy_attributes[:type]))
+    heartbeat = user.heartbeats.create!(stored.merge(source_type: :wakapi_import))
     heartbeat.update_column(:fields_hash, Heartbeat.generate_fields_hash(legacy_attributes))
     heartbeat
   end
