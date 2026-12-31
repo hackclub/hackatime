@@ -83,6 +83,7 @@ module ApplicationHelper
 
   OS_DISPLAY_NAMES = {
     "darwin" => "macOS", "macos" => "macOS", "mac" => "macOS",
+    "win" => "Windows", "win32" => "Windows", "cros" => "ChromeOS", "chromeos" => "ChromeOS", "ios" => "iOS",
     "wsl" => "WSL", "mozilla" => "Firefox", "vscode" => "VSCode"
   }.freeze
 
@@ -91,9 +92,13 @@ module ApplicationHelper
     EDITOR_DISPLAY_NAMES[editor.downcase] || editor.capitalize
   end
 
+  # Older clients sent versions ("Windows/10", "macOS/10.15.7") or a stray
+  # parenthesis ("(Windows"); those name the same system.
   def display_os_name(os)
     return "Unknown" if os.blank?
-    OS_DISPLAY_NAMES[os.downcase] || os.capitalize
+    name = os.delete_prefix("(").split("/").first.to_s
+    return os.capitalize if name.blank?
+    OS_DISPLAY_NAMES[name.downcase] || name.capitalize
   end
 
   def display_language_name(language) = LanguageUtils.display_name(language)

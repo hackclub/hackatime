@@ -11,6 +11,7 @@ class HeartbeatIngest
   EPOCH_SANE_MAX = 2_000_000_000
   # Seconds between 1601-01-01 (the Windows FILETIME / WebKit epoch) and 1970-01-01.
   WINDOWS_EPOCH_OFFSET = 11_644_473_600
+  MAX_FUTURE_SKEW = 1.day
   ACODE_VERSION = /\d+(?:\.\d+)+(?:[-+][\w.-]+)?/
   ACODE_PLUGIN = /\A(?:\(Android\) )?Acode\/#{ACODE_VERSION} acode-wakatime\/#{ACODE_VERSION}\z/i
 
@@ -401,7 +402,15 @@ class HeartbeatIngest
     { editor: browser[1].downcase, os: full_os.include?("_") ? full_os.split("_").first : full_os }
   end
 
+  # A heartbeat dated further ahead than any clock or timezone mistake would
+  # put it has not happened yet; storing it would credit the time later.
   def normalize_epoch_time(value)
+    epoch = repair_epoch_time(value)
+    raise InvalidHeartbeatTime, "time must not be more than #{MAX_FUTURE_SKEW.inspect} in the future" if epoch > Time.current.to_f + MAX_FUTURE_SKEW
+    epoch
+  end
+
+  def repair_epoch_time(value)
     t = Float(value)
     raise InvalidHeartbeatTime unless t.finite?
     return t if t >= EPOCH_SANE_MIN && t < EPOCH_SANE_MAX

@@ -43,7 +43,17 @@ module LanguageUtils
   private_class_method :build_lookup
 
   def self.alias_map = @alias_map ||= build_lookup("aliases", include_name_as_key: true)
-  def self.extension_map = @extension_map ||= build_lookup("extensions")
+
+  # Several Linguist languages claim these extensions, and the lookup's pick
+  # is rarely the one people write (.ts would be XML).
+  EXTENSION_OVERRIDES = {
+    ".ts" => "TypeScript", ".tsx" => "TSX", ".rs" => "Rust", ".cs" => "C#", ".json" => "JSON", ".txt" => "Text",
+    ".sql" => "SQL", ".ex" => "Elixir", ".pl" => "Perl", ".r" => "R", ".fs" => "F#", ".h" => "C",
+    ".mm" => "Objective-C++", ".bf" => "Brainfuck"
+  }.freeze
+
+  def self.extension_map = @extension_map ||= legacy_extension_map.merge(EXTENSION_OVERRIDES)
+  def self.legacy_extension_map = @legacy_extension_map ||= build_lookup("extensions")
   def self.filename_map = @filename_map ||= build_lookup("filenames")
 
   # Resolve a raw language string to its canonical name.
@@ -56,13 +66,13 @@ module LanguageUtils
   def self.blank_or_unknown?(raw) = raw.blank? || raw.to_s.strip.casecmp("unknown").zero?
   def self.detect_from_filename(entity) = entity.present? ? filename_map[File.basename(entity).downcase] : nil
 
-  def self.detect_from_extension(entity)
+  def self.detect_from_extension(entity, map: extension_map)
     return nil if entity.blank?
     ext = File.extname(entity).downcase
-    ext.blank? ? nil : extension_map[ext]
+    ext.blank? ? nil : map[ext]
   end
 
-  def self.detect_from_entity(entity) = detect_from_filename(entity) || detect_from_extension(entity)
+  def self.detect_from_entity(entity, map: extension_map) = detect_from_filename(entity) || detect_from_extension(entity, map:)
 
   def self.authoritative_language(entity)
     return nil if entity.blank?
@@ -89,17 +99,18 @@ module LanguageUtils
     else
       authoritative_language(entity) ||
         (editor.to_s.casecmp?("idle") ? "Python" : nil) ||
-        legacy_fill_missing_language(raw, entity:)
+        (blank_or_unknown?(raw) ? detect_from_entity(entity) : raw)
     end
     filled || (auto_detected ? "Unknown" : nil)
   end
 
-  # The pre-override fill, without AUTHORITATIVE_EXTENSIONS. Kept so the import
-  # dedup path can reproduce fields hashes stored before the override existed;
-  # routing those through the override would compute hashes that never existed
-  # and re-importing an old dump would mint duplicate heartbeats.
+  # The pre-override fill, without AUTHORITATIVE_EXTENSIONS or
+  # EXTENSION_OVERRIDES. Kept so the import dedup path can reproduce fields
+  # hashes stored before the overrides existed; routing those through the
+  # overrides would compute hashes that never existed and re-importing an old
+  # dump would mint duplicate heartbeats.
   def self.legacy_fill_missing_language(raw, entity:)
-    blank_or_unknown?(raw) ? detect_from_entity(entity) : raw
+    blank_or_unknown?(raw) ? detect_from_entity(entity, map: legacy_extension_map) : raw
   end
 
   # Canonical display name: "js" → "JavaScript", "cpp" → "C++"
