@@ -4,9 +4,10 @@ module HasEnqueueControl
 
   class_methods do
     def enqueue_limit(limit = 1)
-      good_job_control_concurrency_with(
+      good_job_concurrency_rule(
         total_limit: limit,
-        key: "enqueue_control_#{self.name.underscore}"
+        label: "enqueue_control_#{self.name.underscore}",
+        apply_label: true
       )
     end
   end

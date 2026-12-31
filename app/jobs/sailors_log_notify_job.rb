@@ -3,8 +3,10 @@ class SailorsLogNotifyJob < ApplicationJob
 
   include GoodJob::ActiveJobExtensions::Concurrency
 
-  good_job_control_concurrency_with(
-    total_limit: 1, key: -> { "sailors_log_notify_job_#{arguments.first}" }
+  good_job_concurrency_rule(
+    total_limit: 1,
+    label: -> { "sailors_log_notify_job_#{arguments.first}" },
+    apply_label: true
   )
 
   KUDOS = [ "Great work!", "Nice job!", "Amazing!", "Fantastic!", "Excellent!",

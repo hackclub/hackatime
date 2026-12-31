@@ -4,9 +4,7 @@ class SlackUsernameUpdateJob < ApplicationJob
   include GoodJob::ActiveJobExtensions::Concurrency
 
   # Limits concurrency to 1 job at a time
-  good_job_control_concurrency_with(
-    total_limit: 1
-  )
+  good_job_concurrency_rule(label: name, apply_label: true, total_limit: 1)
 
   def perform
     User

@@ -3,9 +3,10 @@ class HeartbeatImportJob < ApplicationJob
 
   include GoodJob::ActiveJobExtensions::Concurrency
 
-  good_job_control_concurrency_with(
+  good_job_concurrency_rule(
     total_limit: 1,
-    key: -> { "heartbeat_import_job_#{arguments.first}" }
+    label: -> { "heartbeat_import_job_#{arguments.first}" },
+    apply_label: true
   )
 
   def perform(import_run_id, file_path)

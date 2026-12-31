@@ -5,7 +5,7 @@ class Cache::ActivityJob < ApplicationJob
   # Privacy erasure takes this same advisory lock exclusively through commit.
   ERASURE_LOCK_KEY = 0x4841434B43414348
 
-  good_job_control_concurrency_with(total_limit: 1)
+  good_job_concurrency_rule(label: -> { self.class.name }, apply_label: true, total_limit: 1)
 
   def self.priority = 10
 

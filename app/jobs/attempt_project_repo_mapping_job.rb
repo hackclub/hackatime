@@ -3,9 +3,10 @@ class AttemptProjectRepoMappingJob < ApplicationJob
   include HasEnqueueControl
   include GithubApiJob
 
-  good_job_control_concurrency_with(
+  good_job_concurrency_rule(
     total_limit: 1,
-    key: -> { "attempt_project_repo_mapping_job_#{arguments.first}_#{arguments.last}" }
+    label: -> { "attempt_project_repo_mapping_job_#{arguments.first}_#{arguments.last}" },
+    apply_label: true
   )
 
   # How long a finished lookup (match or miss) suppresses new attempts.
