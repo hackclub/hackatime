@@ -317,7 +317,9 @@ class User < ApplicationRecord
            foreign_key: :resource_owner_id,
            dependent: :delete_all
 
-  def streak_days = @streak_days ||= heartbeats.daily_streaks_for_users([ id ]).values.first
+  def streak_status = @streak_status ||= heartbeats.streak_statuses_for_users([ id ]).fetch(id)
+  def streak_days = streak_status[:streak_days]
+  def streak_extended_today? = streak_status[:extended_today]
   def active_deletion_request = deletion_requests.active.order(created_at: :desc).first
   def pending_deletion? = active_deletion_request.present?
   def api_access_restricted? = red? || pending_deletion?

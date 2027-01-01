@@ -29,6 +29,7 @@ export type NavCurrentUser = {
   country_code?: string | null;
   country_name?: string | null;
   streak_days?: number | null;
+  streak_extended_today?: boolean;
   admin_level: AdminLevel;
 };
 
