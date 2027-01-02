@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "capy-hackatime",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Track time spent coding with Capy in Hackatime.",
   "extensions": {
     "ai.capy": {

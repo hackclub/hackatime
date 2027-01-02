@@ -5,7 +5,7 @@ import { homedir, hostname } from "node:os";
 import { basename, join, resolve } from "node:path";
 
 export const DEFAULT_API_URL = "https://hackatime.hackclub.com/api/hackatime/v1";
-export const PLUGIN_VERSION = "1.0.2";
+export const PLUGIN_VERSION = "1.0.3";
 export const REQUEST_TIMEOUT_MS = 2000;
 export const LOGIN_SHELL_TIMEOUT_MS = 1500;
 export const FAILURE_COOLDOWN_MS = 60_000;
@@ -361,6 +361,17 @@ try {
   process.exit(0);
 }
 
+function cleanup() {
+  for (const path of [config.pidFile, config.aliveFile]) {
+    try {
+      const value = JSON.parse(readFileSync(path, "utf8"));
+      if (value.token === config.token) unlinkSync(path);
+    } catch {}
+  }
+}
+
+process.on("exit", cleanup);
+
 function writeAlive() {
   try {
     writeFileSync(config.aliveFile, JSON.stringify({ token: config.token, at: Date.now() }));
@@ -400,9 +411,11 @@ function buildHeartbeat(now) {
 
 let failureUntil = 0;
 let finished = false;
+let nextBeat = Date.now() + config.intervalMs;
 
-async function tick() {
-  if (finished || stopped()) {
+async function loop() {
+  if (finished) return;
+  if (stopped()) {
     finished = true;
     return;
   }
@@ -411,35 +424,38 @@ async function tick() {
     finished = true;
     return;
   }
-  if (now >= failureUntil) {
-    try {
-      const response = await fetch(config.apiUrl + "/users/current/heartbeats", {
-        method: "POST",
-        headers: {
-          Authorization: "Bearer " + config.apiKey,
-          "Content-Type": "application/json",
-          "User-Agent": "capy-hackatime/" + config.pluginVersion,
-        },
-        body: JSON.stringify(buildHeartbeat(now)),
-        signal: AbortSignal.timeout(2000),
-      });
-      failureUntil = response.ok ? 0 : Date.now() + 60000;
-    } catch {
-      failureUntil = Date.now() + 60000;
+  if (now >= nextBeat) {
+    if (now >= failureUntil) {
+      try {
+        const response = await fetch(config.apiUrl + "/users/current/heartbeats", {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + config.apiKey,
+            "Content-Type": "application/json",
+            "User-Agent": "capy-hackatime/" + config.pluginVersion,
+          },
+          body: JSON.stringify(buildHeartbeat(now)),
+          signal: AbortSignal.timeout(2000),
+        });
+        failureUntil = response.ok ? 0 : Date.now() + 60000;
+      } catch {
+        failureUntil = Date.now() + 60000;
+      }
     }
+    nextBeat = Math.max(nextBeat + config.intervalMs, Date.now() + 1000);
+    if (failureUntil > nextBeat) nextBeat = failureUntil;
+    writeAlive();
   }
-  writeAlive();
-  if (!stopped()) setTimeout(tick, config.intervalMs);
+  if (!finished && !stopped()) setTimeout(loop, Math.min(1000, Math.max(10, nextBeat - Date.now())));
 }
 
 writeAlive();
-if (!stopped()) setTimeout(tick, config.intervalMs);
+if (!stopped() && leaseIsActive(Date.now())) setTimeout(loop, Math.min(1000, config.intervalMs));
 `;
 
 export interface PeriodicHeartbeatDeps extends ReportDeps {
   config?: HackatimeConfig | null;
   spawn?: typeof spawn;
-  kill?: (pid: number) => void;
   isAlive?: (pid: number) => boolean;
   intervalMs?: number;
   leaseMs?: number;
@@ -514,6 +530,11 @@ function removeFile(path: string): void {
   }
 }
 
+function includeOnlyFromDeps(deps: PeriodicHeartbeatDeps): boolean {
+  if (deps.config !== undefined) return Boolean(deps.config?.includeOnlyWithProjectFile);
+  return Boolean(readWakatimeConfig(deps.cfgPath).includeOnlyWithProjectFile);
+}
+
 export async function ensurePeriodicHeartbeat(
   ctx: HookContext,
   toolActive = false,
@@ -523,6 +544,11 @@ export async function ensurePeriodicHeartbeat(
   if (!paths) return false;
   const now = deps.now ?? Date.now();
 
+  if (includeOnlyFromDeps(deps) && !hasProjectFile(ctx.repoDir)) {
+    stopPeriodicHeartbeat(ctx, deps);
+    return false;
+  }
+
   try {
     mkdirSync(paths.dir, { recursive: true });
     removeFile(paths.stopFile);
@@ -530,11 +556,26 @@ export async function ensurePeriodicHeartbeat(
 
     const existing = readPidState(paths.pidFile);
     const alive = deps.isAlive ?? isProcessAlive;
-    if (existing && alive(existing.pid)) return true;
+    if (existing && alive(existing.pid)) {
+      const aliveInfo = readJson(paths.aliveFile);
+      const freshWindow = (deps.intervalMs ?? HEARTBEAT_INTERVAL_MS) * 2 + 15_000;
+      const fresh =
+        aliveInfo !== undefined &&
+        aliveInfo.token === existing.token &&
+        typeof aliveInfo.at === "number" &&
+        now - aliveInfo.at <= freshWindow;
+      const starting = aliveInfo === undefined && now - existing.startedAt <= 15_000;
+      if (fresh || starting) return true;
+      removeFile(paths.pidFile);
+      removeFile(paths.aliveFile);
+    }
 
     const config = deps.config !== undefined ? deps.config : await resolveConfig(ctx, deps);
     if (!config) return false;
-    if (config.includeOnlyWithProjectFile && !hasProjectFile(ctx.repoDir)) return false;
+    if (config.includeOnlyWithProjectFile && !hasProjectFile(ctx.repoDir)) {
+      stopPeriodicHeartbeat(ctx, deps);
+      return false;
+    }
 
     const token = createHash("sha256").update(`${paths.key}:${now}:${Math.random()}`).digest("hex").slice(0, 16);
     const daemonConfig = {
@@ -551,6 +592,7 @@ export async function ensurePeriodicHeartbeat(
       leaseMs: deps.leaseMs ?? RUN_LEASE_MS,
       toolLeaseMs: deps.toolLeaseMs ?? ACTIVE_TOOL_LEASE_MS,
       leaseFile: paths.leaseFile,
+      pidFile: paths.pidFile,
       aliveFile: paths.aliveFile,
       stopFile: paths.stopFile,
       token,
@@ -583,19 +625,5 @@ export function stopPeriodicHeartbeat(ctx: HookContext, deps: PeriodicHeartbeatD
   } catch {
     // Continue cleaning up even if the stop marker cannot be written.
   }
-
-  const pid = readPidState(paths.pidFile);
-  if (pid && (deps.isAlive ?? isProcessAlive)(pid.pid)) {
-    const aliveInfo = readJson(paths.aliveFile);
-    if (!aliveInfo || aliveInfo.token === pid.token) {
-      try {
-        if (deps.kill) deps.kill(pid.pid);
-        else process.kill(pid.pid);
-      } catch {
-        // The daemon may have exited between the liveness check and the signal.
-      }
-    }
-  }
-
-  for (const file of [paths.configFile, paths.leaseFile, paths.pidFile, paths.aliveFile]) removeFile(file);
+  removeFile(paths.configFile);
 }

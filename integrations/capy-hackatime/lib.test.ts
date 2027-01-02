@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -307,7 +307,7 @@ test("request timeout and failure cooldown stay bounded", () => {
   assert.ok(FAILURE_COOLDOWN_MS >= 30_000);
 });
 
-test("ensurePeriodicHeartbeat spawns a detached daemon and stop terminates it", async (t) => {
+test("ensurePeriodicHeartbeat spawns a detached daemon and stop marks it to exit", async (t) => {
   const tmp = tempDir(t);
   const repo = makeRepo(join(tmp, "repo"), "hackatime");
   const pluginDataDir = join(tmp, "plugin-data");
@@ -315,13 +315,12 @@ test("ensurePeriodicHeartbeat spawns a detached daemon and stop terminates it", 
   const ctx = { repoDir: repo, pluginDataDir, threadId: "thread-1", rootThreadId: "thread-root" };
   const base = 1700000000000;
   const spawned: { command: string; args: string[]; options: Record<string, unknown> }[] = [];
-  const killed: number[] = [];
   const fakeSpawn = ((command: string, args: string[], options: Record<string, unknown>) => {
     spawned.push({ command, args, options });
     return { pid: 4242, on() {}, unref() {} };
   }) as any;
   const config = { apiKey: "env-key", apiUrl: "https://hackatime.test/api/hackatime/v1", includeOnlyWithProjectFile: false };
-  const deps = { spawn: fakeSpawn, config, now: base, isAlive: (pid: number) => pid === 4242, kill: (pid: number) => killed.push(pid) };
+  const deps = { spawn: fakeSpawn, config, now: base, isAlive: (pid: number) => pid === 4242 };
 
   assert.equal(await ensurePeriodicHeartbeat(ctx, false, deps), true);
   assert.equal(spawned.length, 1);
@@ -338,12 +337,42 @@ test("ensurePeriodicHeartbeat spawns a detached daemon and stop terminates it", 
 
   assert.equal(await ensurePeriodicHeartbeat(ctx, true, { ...deps, now: base + 1000 }), true);
   assert.equal(spawned.length, 1);
-  const leaseFile = join(pluginDataDir, "heartbeat-" + (await import("node:crypto")).createHash("sha256").update("thread-1").digest("hex").slice(0, 16) + ".lease.json");
+  const prefix = "heartbeat-" + (await import("node:crypto")).createHash("sha256").update("thread-1").digest("hex").slice(0, 16);
+  const leaseFile = join(pluginDataDir, prefix + ".lease.json");
+  const stopFile = join(pluginDataDir, prefix + ".stop");
   assert.deepEqual(JSON.parse(readFileSync(leaseFile, "utf8")), { updatedAt: base + 1000, toolActive: true });
 
   stopPeriodicHeartbeat(ctx, { ...deps, now: base + 2000 });
-  assert.deepEqual(killed, [4242]);
-  assert.equal(existsSync(leaseFile), false);
+  assert.equal(existsSync(stopFile), true);
+  assert.equal(existsSync(spawned[0].args[1]), false);
+});
+
+test("ensurePeriodicHeartbeat stops a running daemon when the project file is removed", async (t) => {
+  const tmp = tempDir(t);
+  const repo = makeRepo(join(tmp, "repo"), "hackatime");
+  const pluginDataDir = join(tmp, "plugin-data");
+  mkdirSync(pluginDataDir);
+  const ctx = { repoDir: repo, pluginDataDir, threadId: "thread-1" };
+  let spawned = 0;
+  const fakeSpawn = (() => {
+    spawned += 1;
+    return { pid: 4242, on() {}, unref() {} };
+  }) as any;
+  const deps = { spawn: fakeSpawn, now: 1700000000000, isAlive: (pid: number) => pid === 4242 };
+  assert.equal(await ensurePeriodicHeartbeat(ctx, false, {
+    ...deps,
+    config: { apiKey: "key", apiUrl: "https://hackatime.test/api/hackatime/v1", includeOnlyWithProjectFile: false },
+  }), true);
+  assert.equal(spawned, 1);
+
+  unlinkSync(join(repo, ".wakatime-project"));
+  assert.equal(await ensurePeriodicHeartbeat(ctx, false, {
+    ...deps,
+    config: { apiKey: "key", apiUrl: "https://hackatime.test/api/hackatime/v1", includeOnlyWithProjectFile: true },
+  }), false);
+  assert.equal(spawned, 1);
+  const stopFile = join(pluginDataDir, "heartbeat-" + (await import("node:crypto")).createHash("sha256").update("thread-1").digest("hex").slice(0, 16) + ".stop");
+  assert.equal(existsSync(stopFile), true);
 });
 
 test("ensurePeriodicHeartbeat skips spawning without config or project file", async (t) => {
@@ -409,6 +438,7 @@ test("heartbeat daemon sends periodic heartbeats and stops on the stop marker", 
   const leaseFile = join(tmp, "heartbeat.lease.json");
   const aliveFile = join(tmp, "heartbeat.alive.json");
   const stopFile = join(tmp, "heartbeat.stop");
+  const pidFile = join(tmp, "heartbeat.pid.json");
   writeFileSync(daemonFile, HEARTBEAT_DAEMON_SOURCE);
   writeFileSync(leaseFile, JSON.stringify({ updatedAt: Date.now(), toolActive: false }));
   writeFileSync(configFile, JSON.stringify({
@@ -425,6 +455,7 @@ test("heartbeat daemon sends periodic heartbeats and stops on the stop marker", 
     leaseMs: 5000,
     toolLeaseMs: 5000,
     leaseFile,
+    pidFile,
     aliveFile,
     stopFile,
     token: "token-1",
@@ -462,6 +493,7 @@ test("heartbeat daemon exits when its run lease expires", async (t) => {
   const leaseFile = join(tmp, "heartbeat.lease.json");
   const aliveFile = join(tmp, "heartbeat.alive.json");
   const stopFile = join(tmp, "heartbeat.stop");
+  const pidFile = join(tmp, "heartbeat.pid.json");
   writeFileSync(daemonFile, HEARTBEAT_DAEMON_SOURCE);
   writeFileSync(leaseFile, JSON.stringify({ updatedAt: Date.now(), toolActive: false }));
   writeFileSync(configFile, JSON.stringify({
@@ -478,6 +510,7 @@ test("heartbeat daemon exits when its run lease expires", async (t) => {
     leaseMs: 100,
     toolLeaseMs: 100,
     leaseFile,
+    pidFile,
     aliveFile,
     stopFile,
     token: "token-2",
