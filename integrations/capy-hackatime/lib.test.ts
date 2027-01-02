@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
   FAILURE_COOLDOWN_MS,
+  HEARTBEAT_DAEMON_SOURCE,
+  HEARTBEAT_INTERVAL_MS,
   PLUGIN_VERSION,
   REQUEST_TIMEOUT_MS,
   buildHeartbeat,
+  ensurePeriodicHeartbeat,
   parseWakatimeConfig,
   readBranch,
   readLoginShellEnv,
@@ -15,6 +20,7 @@ import {
   reportHeartbeat,
   resolveConfig,
   resolveProject,
+  stopPeriodicHeartbeat,
 } from "./lib.ts";
 
 function tempDir(t: test.TestContext): string {
@@ -299,4 +305,231 @@ test("reportHeartbeat backs off after a network error", async (t) => {
 test("request timeout and failure cooldown stay bounded", () => {
   assert.ok(REQUEST_TIMEOUT_MS <= 2000);
   assert.ok(FAILURE_COOLDOWN_MS >= 30_000);
+});
+
+test("ensurePeriodicHeartbeat spawns a detached daemon and stop terminates it", async (t) => {
+  const tmp = tempDir(t);
+  const repo = makeRepo(join(tmp, "repo"), "hackatime");
+  const pluginDataDir = join(tmp, "plugin-data");
+  mkdirSync(pluginDataDir);
+  const ctx = { repoDir: repo, pluginDataDir, threadId: "thread-1", rootThreadId: "thread-root" };
+  const base = 1700000000000;
+  const spawned: { command: string; args: string[]; options: Record<string, unknown> }[] = [];
+  const killed: number[] = [];
+  const fakeSpawn = ((command: string, args: string[], options: Record<string, unknown>) => {
+    spawned.push({ command, args, options });
+    return { pid: 4242, on() {}, unref() {} };
+  }) as any;
+  const config = { apiKey: "env-key", apiUrl: "https://hackatime.test/api/hackatime/v1", includeOnlyWithProjectFile: false };
+  const deps = { spawn: fakeSpawn, config, now: base, isAlive: (pid: number) => pid === 4242, kill: (pid: number) => killed.push(pid) };
+
+  assert.equal(await ensurePeriodicHeartbeat(ctx, false, deps), true);
+  assert.equal(spawned.length, 1);
+  assert.equal(spawned[0].command, process.execPath);
+  assert.equal(spawned[0].options.detached, true);
+  assert.equal(spawned[0].options.stdio, "ignore");
+  assert.equal(existsSync(spawned[0].args[0]), true);
+  assert.equal(existsSync(spawned[0].args[1]), true);
+  const daemonConfig = JSON.parse(readFileSync(spawned[0].args[1], "utf8"));
+  assert.equal(daemonConfig.apiKey, "env-key");
+  assert.equal(daemonConfig.project, "hackatime");
+  assert.equal(daemonConfig.branch, "feature/capy");
+  assert.equal(daemonConfig.intervalMs, HEARTBEAT_INTERVAL_MS);
+
+  assert.equal(await ensurePeriodicHeartbeat(ctx, true, { ...deps, now: base + 1000 }), true);
+  assert.equal(spawned.length, 1);
+  const leaseFile = join(pluginDataDir, "heartbeat-" + (await import("node:crypto")).createHash("sha256").update("thread-1").digest("hex").slice(0, 16) + ".lease.json");
+  assert.deepEqual(JSON.parse(readFileSync(leaseFile, "utf8")), { updatedAt: base + 1000, toolActive: true });
+
+  stopPeriodicHeartbeat(ctx, { ...deps, now: base + 2000 });
+  assert.deepEqual(killed, [4242]);
+  assert.equal(existsSync(leaseFile), false);
+});
+
+test("ensurePeriodicHeartbeat skips spawning without config or project file", async (t) => {
+  const tmp = tempDir(t);
+  const repo = makeRepo(join(tmp, "repo"));
+  const pluginDataDir = join(tmp, "plugin-data");
+  mkdirSync(pluginDataDir);
+  const ctx = { repoDir: repo, pluginDataDir, threadId: "thread-1" };
+  let spawned = 0;
+  const fakeSpawn = (() => {
+    spawned += 1;
+    return { pid: 4242, on() {}, unref() {} };
+  }) as any;
+
+  assert.equal(await ensurePeriodicHeartbeat(ctx, false, { spawn: fakeSpawn, config: null }), false);
+  assert.equal(await ensurePeriodicHeartbeat(ctx, false, {
+    spawn: fakeSpawn,
+    config: { apiKey: "key", apiUrl: "https://hackatime.test/api/hackatime/v1", includeOnlyWithProjectFile: true },
+  }), false);
+  assert.equal(spawned, 0);
+});
+
+function waitFor(predicate: () => boolean, timeoutMs: number): Promise<void> {
+  const started = Date.now();
+  return new Promise((resolve, reject) => {
+    const check = () => {
+      if (predicate()) return resolve();
+      if (Date.now() - started > timeoutMs) return reject(new Error("timed out waiting for condition"));
+      setTimeout(check, 10);
+    };
+    check();
+  });
+}
+
+function waitForExit(child: ReturnType<typeof spawn>, timeoutMs: number): Promise<number | null> {
+  return new Promise((resolve, reject) => {
+    if (child.exitCode !== null) return resolve(child.exitCode);
+    const timer = setTimeout(() => reject(new Error("daemon did not exit")), timeoutMs);
+    child.once("exit", (code) => {
+      clearTimeout(timer);
+      resolve(code);
+    });
+  });
+}
+
+test("heartbeat daemon sends periodic heartbeats and stops on the stop marker", async (t) => {
+  const tmp = tempDir(t);
+  const heartbeats: any[] = [];
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      heartbeats.push({ url: req.url, headers: req.headers, body: JSON.parse(body) });
+      res.writeHead(202, { "Content-Type": "application/json" });
+      res.end("{}");
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const port = (server.address() as any).port;
+  const daemonFile = join(tmp, "heartbeat-daemon.mjs");
+  const configFile = join(tmp, "heartbeat.config.json");
+  const leaseFile = join(tmp, "heartbeat.lease.json");
+  const aliveFile = join(tmp, "heartbeat.alive.json");
+  const stopFile = join(tmp, "heartbeat.stop");
+  writeFileSync(daemonFile, HEARTBEAT_DAEMON_SOURCE);
+  writeFileSync(leaseFile, JSON.stringify({ updatedAt: Date.now(), toolActive: false }));
+  writeFileSync(configFile, JSON.stringify({
+    apiKey: "test-key",
+    apiUrl: `http://127.0.0.1:${port}/api/hackatime/v1`,
+    aiSession: "thread-root",
+    project: "hackatime",
+    branch: "feature/capy",
+    machine: "test-machine",
+    operatingSystem: "linux",
+    userAgent: `wakatime/1.0.0 (linux-x86_64) node/${process.versions.node} capy/${PLUGIN_VERSION}`,
+    pluginVersion: PLUGIN_VERSION,
+    intervalMs: 40,
+    leaseMs: 5000,
+    toolLeaseMs: 5000,
+    leaseFile,
+    aliveFile,
+    stopFile,
+    token: "token-1",
+  }));
+  const child = spawn(process.execPath, [daemonFile, configFile], { stdio: "ignore" });
+  t.after(() => {
+    try {
+      child.kill();
+    } catch {
+      // Already exited.
+    }
+  });
+
+  await waitFor(() => heartbeats.length >= 2, 3000);
+  assert.equal(existsSync(configFile), false);
+  const first = heartbeats[0];
+  assert.equal(first.url, "/api/hackatime/v1/users/current/heartbeats");
+  assert.equal(first.headers.authorization, "Bearer test-key");
+  assert.equal(first.body.editor, "capy");
+  assert.equal(first.body.category, "ai coding");
+  assert.equal(first.body.entity, "Capy");
+  assert.equal(first.body.project, "hackatime");
+  assert.equal(first.body.branch, "feature/capy");
+  assert.equal(first.body.ai_session, "thread-root");
+  assert.equal(first.body.type, "app");
+
+  writeFileSync(stopFile, String(Date.now()));
+  assert.equal(await waitForExit(child, 3000), 0);
+});
+
+test("heartbeat daemon exits when its run lease expires", async (t) => {
+  const tmp = tempDir(t);
+  const daemonFile = join(tmp, "heartbeat-daemon.mjs");
+  const configFile = join(tmp, "heartbeat.config.json");
+  const leaseFile = join(tmp, "heartbeat.lease.json");
+  const aliveFile = join(tmp, "heartbeat.alive.json");
+  const stopFile = join(tmp, "heartbeat.stop");
+  writeFileSync(daemonFile, HEARTBEAT_DAEMON_SOURCE);
+  writeFileSync(leaseFile, JSON.stringify({ updatedAt: Date.now(), toolActive: false }));
+  writeFileSync(configFile, JSON.stringify({
+    apiKey: "test-key",
+    apiUrl: "http://127.0.0.1:9/api/hackatime/v1",
+    aiSession: "thread-root",
+    project: "hackatime",
+    branch: "feature/capy",
+    machine: "test-machine",
+    operatingSystem: "linux",
+    userAgent: "test-agent",
+    pluginVersion: PLUGIN_VERSION,
+    intervalMs: 40,
+    leaseMs: 100,
+    toolLeaseMs: 100,
+    leaseFile,
+    aliveFile,
+    stopFile,
+    token: "token-2",
+  }));
+  const child = spawn(process.execPath, [daemonFile, configFile], { stdio: "ignore" });
+  t.after(() => {
+    try {
+      child.kill();
+    } catch {
+      // Already exited.
+    }
+  });
+  assert.equal(await waitForExit(child, 3000), 0);
+});
+
+test("ensurePeriodicHeartbeat runs a detached daemon that stops cleanly", async (t) => {
+  const tmp = tempDir(t);
+  const repo = makeRepo(join(tmp, "repo"), "hackatime");
+  const pluginDataDir = join(tmp, "plugin-data");
+  mkdirSync(pluginDataDir);
+  const ctx = { repoDir: repo, pluginDataDir, threadId: "thread-real", rootThreadId: "thread-root" };
+  const heartbeats: any[] = [];
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      heartbeats.push(JSON.parse(body));
+      res.writeHead(202, { "Content-Type": "application/json" });
+      res.end("{}");
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    stopPeriodicHeartbeat(ctx);
+    server.close();
+  });
+  const port = (server.address() as any).port;
+  const started = await ensurePeriodicHeartbeat(ctx, false, {
+    config: { apiKey: "test-key", apiUrl: `http://127.0.0.1:${port}/api/hackatime/v1`, includeOnlyWithProjectFile: false },
+    intervalMs: 40,
+    leaseMs: 5000,
+    toolLeaseMs: 5000,
+  });
+  assert.equal(started, true);
+  await waitFor(() => heartbeats.length >= 2, 3000);
+  assert.equal(heartbeats[0].project, "hackatime");
+  assert.equal(heartbeats[0].editor, "capy");
+  assert.equal(heartbeats[0].entity, "Capy");
+
+  stopPeriodicHeartbeat(ctx);
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  const countAfterStop = heartbeats.length;
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  assert.equal(heartbeats.length, countAfterStop);
 });

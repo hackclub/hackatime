@@ -34,7 +34,7 @@ On a paired device, the plugin also reads `api_key` and `api_url` from your exis
 
 ## What gets tracked
 
-Capy sends a heartbeat when a run starts, when you prompt it, before and after each tool call and when it finishes a turn. Every heartbeat is marked as `ai coding` with the editor set to Capy, and includes:
+Capy sends a heartbeat when a run starts, when you prompt it, before and after each tool call, every 60 seconds while a run is active and when it finishes a turn. The periodic heartbeat covers long tool calls and model reasoning between events, stops when the turn ends and expires if Capy stops sending hook events so idle time between turns is not counted. Every heartbeat is marked as `ai coding` with the editor set to Capy, and includes:
 
 - the file path for file tools (`edit`, `write`, `read`, `apply_patch`), or `Capy` for other tools
 - the project name from the repository folder, or the first line of `.wakatime-project`

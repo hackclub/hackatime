@@ -18,7 +18,7 @@ On a paired device, the plugin also reads `api_key` and `api_url` from your exis
 
 ## What gets sent
 
-A heartbeat is sent when a run starts, when you prompt Capy, before and after each tool call, and when a turn ends. Heartbeats are marked as `ai coding` with the editor set to `capy` and include file paths (or `Capy` for non-file tools), project name, branch, thread session ID, operating system, machine name and timestamp. File contents, prompts, shell commands and command output are not sent.
+A heartbeat is sent when a run starts, when you prompt Capy, before and after each tool call, every 60 seconds while a run is active, and when a turn ends. The periodic heartbeat covers long tool calls and model reasoning between events, stops when the turn ends, and expires if Capy stops sending hook events so idle time between turns is not counted. Heartbeats are marked as `ai coding` with the editor set to `capy` and include file paths (or `Capy` for non-file tools), project name, branch, thread session ID, operating system, machine name and timestamp. File contents, prompts, shell commands and command output are not sent.
 
 If `include_only_with_project_file = true` is set in `~/.wakatime.cfg`, only repositories containing a `.wakatime-project` file are tracked.
 

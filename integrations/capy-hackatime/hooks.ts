@@ -1,5 +1,5 @@
 import { definePlugin } from "@capy/plugin-sdk";
-import { reportHeartbeat } from "./lib";
+import { ensurePeriodicHeartbeat, reportHeartbeat, stopPeriodicHeartbeat } from "./lib";
 
 export default definePlugin({
   name: "capy-hackatime",
@@ -11,6 +11,7 @@ export default definePlugin({
         timeoutSeconds: 15,
         async run(_event, ctx) {
           await reportHeartbeat({}, ctx);
+          await ensurePeriodicHeartbeat(ctx, false);
         },
       },
     ],
@@ -21,6 +22,7 @@ export default definePlugin({
         timeoutSeconds: 15,
         async run(_event, ctx) {
           await reportHeartbeat({}, ctx);
+          await ensurePeriodicHeartbeat(ctx, false);
         },
       },
     ],
@@ -32,6 +34,7 @@ export default definePlugin({
         timeoutSeconds: 15,
         async run(event, ctx) {
           await reportHeartbeat(event, ctx);
+          await ensurePeriodicHeartbeat(ctx, true);
         },
       },
     ],
@@ -43,6 +46,17 @@ export default definePlugin({
         timeoutSeconds: 15,
         async run(event, ctx) {
           await reportHeartbeat(event, ctx);
+          await ensurePeriodicHeartbeat(ctx, false);
+        },
+      },
+    ],
+    beforeCompact: [
+      {
+        id: "hackatime-before-compact",
+        description: "Keep the periodic Hackatime heartbeat alive across compaction",
+        timeoutSeconds: 15,
+        async run(_event, ctx) {
+          await ensurePeriodicHeartbeat(ctx, false);
         },
       },
     ],
@@ -53,6 +67,7 @@ export default definePlugin({
         timeoutSeconds: 15,
         async run(_event, ctx) {
           await reportHeartbeat({}, ctx);
+          stopPeriodicHeartbeat(ctx);
         },
       },
     ],
