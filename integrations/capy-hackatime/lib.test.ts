@@ -320,7 +320,7 @@ test("ensurePeriodicHeartbeat spawns a detached daemon and stop marks it to exit
     return { pid: 4242, on() {}, unref() {} };
   }) as any;
   const config = { apiKey: "env-key", apiUrl: "https://hackatime.test/api/hackatime/v1", includeOnlyWithProjectFile: false };
-  const deps = { spawn: fakeSpawn, config, now: base, isAlive: (pid: number) => pid === 4242 };
+  const deps = { spawn: fakeSpawn, config, now: base, isAlive: (pid: number) => pid === 4242, nodePath: process.execPath };
 
   assert.equal(await ensurePeriodicHeartbeat(ctx, false, deps), true);
   assert.equal(spawned.length, 1);

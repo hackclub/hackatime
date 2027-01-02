@@ -5,7 +5,7 @@ import { homedir, hostname } from "node:os";
 import { basename, join, resolve } from "node:path";
 
 export const DEFAULT_API_URL = "https://hackatime.hackclub.com/api/hackatime/v1";
-export const PLUGIN_VERSION = "1.0.3";
+export const PLUGIN_VERSION = "1.0.4";
 export const REQUEST_TIMEOUT_MS = 2000;
 export const LOGIN_SHELL_TIMEOUT_MS = 1500;
 export const FAILURE_COOLDOWN_MS = 60_000;
@@ -460,6 +460,7 @@ export interface PeriodicHeartbeatDeps extends ReportDeps {
   intervalMs?: number;
   leaseMs?: number;
   toolLeaseMs?: number;
+  nodePath?: string;
 }
 
 interface SessionPaths {
@@ -505,6 +506,33 @@ function isProcessAlive(pid: number): boolean {
   } catch {
     return false;
   }
+}
+
+function resolveNodeExecutable(deps: PeriodicHeartbeatDeps): string {
+  if (deps.nodePath) return deps.nodePath;
+  const pathEnv = process.env.PATH || process.env.Path || "";
+  const names = process.platform === "win32" ? ["node.exe", "node"] : ["node"];
+  const candidates: string[] = [];
+  for (const dir of pathEnv.split(process.platform === "win32" ? ";" : ":")) {
+    const trimmed = dir.trim().replace(/^"|"$/g, "");
+    if (!trimmed) continue;
+    for (const name of names) candidates.push(join(trimmed, name));
+  }
+  if (process.platform === "win32") {
+    const programFiles = process.env.ProgramFiles || "C:\\Program Files";
+    candidates.push(join(programFiles, "nodejs", "node.exe"));
+    if (process.env.LOCALAPPDATA) candidates.push(join(process.env.LOCALAPPDATA, "Programs", "nodejs", "node.exe"));
+  } else {
+    candidates.push("/usr/local/bin/node", "/usr/bin/node", "/opt/homebrew/bin/node");
+  }
+  for (const candidate of candidates) {
+    try {
+      if (statSync(candidate).isFile()) return candidate;
+    } catch {
+      // Try the next candidate.
+    }
+  }
+  return process.execPath;
 }
 
 function readJson(path: string): Record<string, unknown> | undefined {
@@ -600,7 +628,7 @@ export async function ensurePeriodicHeartbeat(
     writeFileSync(paths.daemonFile, HEARTBEAT_DAEMON_SOURCE, { mode: 0o755 });
     writeFileSync(paths.configFile, JSON.stringify(daemonConfig), { mode: 0o600 });
 
-    const child = (deps.spawn ?? spawn)(process.execPath, [paths.daemonFile, paths.configFile], {
+    const child = (deps.spawn ?? spawn)(resolveNodeExecutable(deps), [paths.daemonFile, paths.configFile], {
       detached: true,
       stdio: "ignore",
       windowsHide: true,
