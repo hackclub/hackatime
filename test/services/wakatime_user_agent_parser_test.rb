@@ -1093,6 +1093,39 @@ class WakatimeUserAgentParserTest < Minitest::Test
     assert_equal "gpt/5.5-high", result[:ai_model]
   end
 
+  def test_parse_user_agent_recognizes_capy_with_an_ai_model
+    result = WakatimeUserAgentParser.parse(
+      "wakatime/v2.21.4 (darwin-25.5.0-arm64) node/24.12.0 opus/4-8 capy/1.0.0",
+      category: "ai coding"
+    )
+
+    assert_equal "macos", result[:os]
+    assert_equal "capy", result[:editor]
+    assert_equal "opus/4-8", result[:ai_model]
+  end
+
+  def test_parse_user_agent_recognizes_capy_without_an_ai_model
+    result = WakatimeUserAgentParser.parse(
+      "wakatime/v2.21.4 (linux-x86_64) node/24.12.0 capy/1.0.0",
+      category: "ai coding"
+    )
+
+    assert_equal "linux", result[:os]
+    assert_equal "capy", result[:editor]
+    assert_nil result[:ai_model]
+  end
+
+  def test_parse_user_agent_recognizes_capy_from_a_hackatime_plugin_chain
+    result = WakatimeUserAgentParser.parse(
+      "wakatime/v2.21.4 (windows-11-x86_64) node/24.12.0 opus/4-8 capy-hackatime/1.0.0",
+      category: "ai coding"
+    )
+
+    assert_equal "windows", result[:os]
+    assert_equal "capy", result[:editor]
+    assert_equal "opus/4-8", result[:ai_model]
+  end
+
   def test_parse_user_agent_with_invalid_user_agent
     user_agent = "invalid-user-agent"
     result = WakatimeUserAgentParser.parse(user_agent)

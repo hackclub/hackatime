@@ -515,6 +515,37 @@ class HeartbeatIngestTest < ActiveSupport::TestCase
     assert_equal "macos", heartbeat.operating_system
   end
 
+  test "direct AI heartbeat ingest stores Capy as the editor" do
+    user = create(:user)
+
+    HeartbeatIngest.call(
+      user: user,
+      mode: :direct,
+      heartbeats: [ {
+        ai_session: "thread-123",
+        branch: "main",
+        category: "ai coding",
+        editor: "capy",
+        entity: "/workspace/hackatime/app/models/heartbeat.rb",
+        is_write: true,
+        machine: "capy-cloud",
+        operating_system: "linux",
+        project: "hackatime",
+        time: Time.current.to_f,
+        type: "file",
+        user_agent: "wakatime/v2.21.4 (linux-x86_64) node/24.12.0 opus/4-8 capy/1.0.0"
+      } ]
+    )
+
+    heartbeat = user.heartbeats.sole
+    assert_equal "capy", heartbeat.editor
+    assert_equal "opus/4-8", heartbeat.ai_model
+    assert_equal "ai coding", heartbeat.category
+    assert_equal "Ruby", heartbeat.language
+    assert_equal "thread-123", heartbeat.ai_session
+    assert_equal "linux", heartbeat.operating_system
+  end
+
   test "direct AI heartbeat ingest does not deduplicate distinct telemetry at the same timestamp" do
     user = create(:user)
     timestamp = Time.current.to_f

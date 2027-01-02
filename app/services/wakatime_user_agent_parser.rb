@@ -63,7 +63,7 @@ class WakatimeUserAgentParser
     "visual studio code" => "vscode"
   }.freeze
   AI_AGENT_PRODUCTS = %w[
-    amp antigravity antigravity-cli antigravity-desktop antigravity-ide claude claude-code claudecode
+    amp antigravity antigravity-cli antigravity-desktop antigravity-ide capy claude claude-code claudecode
     cline codex codex-cli continue cody copilot cursor gemini github-copilot
     github-copilot-cli goose kiro opencode opencode-cli opencode-desktop pi qoder qwen-code
     qwen-code-cli roo-code windsurf

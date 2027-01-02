@@ -32,6 +32,42 @@ class Api::Hackatime::V1::HackatimeControllerTest < ActionDispatch::IntegrationT
     assert_equal [ "rails", "pg" ], heartbeat.dependencies
   end
 
+  test "single JSON heartbeat from the Capy plugin stores Capy AI coding activity" do
+    user = create(:user)
+    api_key = create(:api_key, user: user, name: "primary")
+
+    payload = {
+      ai_session: "thread-123",
+      branch: "main",
+      category: "ai coding",
+      editor: "capy",
+      entity: "/workspace/hackatime/app/models/heartbeat.rb",
+      is_write: true,
+      machine: "capy-cloud",
+      operating_system: "linux",
+      project: "hackatime",
+      time: Time.current.to_f,
+      type: "file",
+      user_agent: "wakatime/1.0.0 (linux-x86_64) node/24.12.0 capy/1.0.0"
+    }
+
+    assert_difference("Heartbeat.count", 1) do
+      post "/api/hackatime/v1/users/current/heartbeats",
+        params: payload.to_json,
+        headers: {
+          "Authorization" => "Bearer #{api_key.token}",
+          "CONTENT_TYPE" => "application/json"
+        }
+    end
+
+    assert_response :accepted
+    heartbeat = Heartbeat.order(:id).last
+    assert_equal "capy", heartbeat.editor
+    assert_equal "ai coding", heartbeat.category
+    assert_equal "Ruby", heartbeat.language
+    assert_equal "thread-123", heartbeat.ai_session
+  end
+
   test "single heartbeat stores the Cloudflare JA4 header" do
     user = create(:user)
     api_key = create(:api_key, user: user, name: "primary")
